@@ -1,0 +1,83 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject EditorSettings Settings
+
+<div class="markdown-editor @Class" @ref="container"></div>
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/editor.js";
+
+    private ElementReference container;
+    private IJSObjectReference? module;
+    private IJSObjectReference? editor;
+    private DotNetObjectReference<MarkdownEditor>? selfReference;
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [Parameter]
+    public string InitialText { get; set; } = string.Empty;
+
+    [Parameter]
+    public FootnoteDeletionBehavior FootnoteDeletionBehavior { get; set; } = FootnoteDeletionBehavior.Comment;
+
+    public async Task<string> GetTextAsync() =>
+        editor is null ? InitialText : await editor.InvokeAsync<string>("getText");
+
+    public async Task FocusAsync()
+    {
+        if (editor is not null)
+        {
+            await editor.InvokeVoidAsync("focus");
+        }
+    }
+
+    [JSInvokable]
+    public FootnoteInsertion InsertFootnote(string text, int replaceStart, int replaceEnd) =>
+        Footnotes.Insert(text, replaceStart, replaceEnd);
+
+    [JSInvokable]
+    public TextEdit? CleanUpFootnotes(string text, string textBeforeChange) =>
+        Footnotes.CleanUp(text, textBeforeChange, FootnoteDeletionBehavior);
+
+    [JSInvokable]
+    public int? FootnoteReferenceEnd(string text, int position) =>
+        Footnotes.ReferenceEndForDefinitionAt(text, position);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        selfReference = DotNetObjectReference.Create(this);
+        module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+        var options = new { footnoteCleanupDelay = Settings.FootnoteCleanupDelayMilliseconds };
+        editor = await module.InvokeAsync<IJSObjectReference>("createEditor", container, InitialText, selfReference, options);
+        await FocusAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (editor is not null)
+            {
+                await editor.InvokeVoidAsync("destroy");
+                await editor.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

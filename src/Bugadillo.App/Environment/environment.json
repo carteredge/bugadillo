@@ -1,0 +1,12 @@
+{
+  "Logging": {
+    "Enabled": false,
+    "MinimumLevel": "Warning",
+    "IncludeExceptionDetail": false,
+    "MaxFileSizeBytes": 1048576,
+    "RetainedFileCount": 5
+  },
+  "Editor": {
+    "FootnoteCleanupDelayMilliseconds": 1000
+  }
+}

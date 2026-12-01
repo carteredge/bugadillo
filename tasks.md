@@ -1,0 +1,37 @@
+For each task:
+Review concept.md, plan.md, and retro.md. Complete the task. Once code is created, add unit test coverage. Lastly, update the README and retro.md as needed.
+
+- [x] Review the design document and clarify any details needed.
+- [x] Create documents for tracking work done and README.
+- [x] Decide on project tech stack.
+- [x] Create project and any relevant scaffolding, and boilerplate.
+- [x] Plan file structures.
+- [x] Create basic text editor.
+- [x] Add additional/atypical Markdown syntax.
+- [ ] Add text editor keyboard shortcuts.
+- [ ] Add toolbars.
+- [ ] Add file handling (create/open/save functionality).
+- [ ] Add spellcheck.
+- [ ] Add tabs.
+- [ ] Create project explorer panel and add `open folder` functionality.
+- [ ] Add link hint text.
+- [ ] Add bread crumbs.
+- [ ] Add tag functionality to files.
+- [ ] Add file views.
+- [ ] Add folder and tag views:
+  - [ ] List
+  - [ ] Cards
+  - [ ] Conspiracy Board
+  - [ ] Table
+- [ ] Add table functionality to tables in Markdown files.
+- [ ] Add templates.
+- [ ] Add table of contents.
+- [ ] Add indexes.
+- [ ] Create metadata structure.
+- [ ] Finalize project file structure and decide on file type.
+- [ ] Add project-wide find/replace functionality.
+- [ ] Add image drag and drop functionality.
+- [ ] Add bookmarks / dog-ears.
+- [ ] Add styling.
+- [ ] Add exports.
+- [ ] Add footnote styles (see plan.md).

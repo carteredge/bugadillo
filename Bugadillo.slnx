@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Bugadillo.App/Bugadillo.App.csproj" />
+    <Project Path="src/Bugadillo.Core/Bugadillo.Core.csproj" />
+    <Project Path="src/Bugadillo.UI/Bugadillo.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Bugadillo.Core.Tests/Bugadillo.Core.Tests.csproj" />
+  </Folder>
+</Solution>

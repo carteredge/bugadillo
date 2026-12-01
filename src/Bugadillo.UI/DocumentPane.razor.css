@@ -1,0 +1,114 @@
+.document-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.document-header {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.mode-toggle {
+    font: inherit;
+    color: var(--text);
+    background: var(--control-background);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.15rem 0.75rem;
+    cursor: pointer;
+}
+
+.mode-toggle:hover {
+    background: var(--control-hover);
+}
+
+.document-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.preview {
+    padding: 1rem 1.5rem;
+    line-height: 1.6;
+}
+
+.preview ::deep table {
+    border-collapse: collapse;
+}
+
+.preview ::deep th,
+.preview ::deep td {
+    border: 1px solid var(--border);
+    padding: 0.25rem 0.5rem;
+}
+
+.preview ::deep img {
+    max-width: 100%;
+}
+
+.preview ::deep blockquote {
+    margin: 1rem 0;
+    padding: 0.5rem 1rem;
+    background: var(--quote-background);
+    border-left: 4px solid var(--quote-border);
+    border-radius: 0 4px 4px 0;
+}
+
+.preview ::deep blockquote > :first-child {
+    margin-top: 0;
+}
+
+.preview ::deep blockquote > :last-child {
+    margin-bottom: 0;
+}
+
+.preview ::deep code {
+    font-family: var(--code-font);
+    font-size: 0.9em;
+    background: var(--code-background);
+    padding: 0.1em 0.3em;
+    border-radius: 3px;
+}
+
+.preview ::deep pre {
+    background: var(--code-background);
+    padding: 0.75rem 1rem;
+    border-radius: 4px;
+    overflow-x: auto;
+}
+
+.preview ::deep mark {
+    background: var(--highlight-background);
+    color: inherit;
+    padding: 0 0.1em;
+}
+
+.preview ::deep .task-list-item {
+    list-style: none;
+}
+
+.preview ::deep .task-list-item input {
+    margin: 0 0.4em 0 -1.4em;
+}
+
+.preview ::deep .footnotes {
+    margin-top: 2rem;
+    font-size: 0.9em;
+    color: var(--muted-text);
+}
+
+.preview ::deep .page-break {
+    margin: 1.5rem 0;
+    border-top: 1px dashed var(--border);
+    break-after: page;
+}
+
+.preview ::deep pre code {
+    padding: 0;
+    background: none;
+    font-size: 0.9em;
+}

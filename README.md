@@ -1,0 +1,217 @@
+# Bugadillo
+
+A lightweight, feature-rich desktop program for taking notes and organizing ideas. Notes are plain Markdown files in a folder structure you choose. The program adds:
+
+- tags and automatic link suggestions
+- templates with properties
+- multiple views of a folder or tag: list, cards, table, and a "conspiracy board" of links between notes
+- lightweight tables with sorting, filtering, and footer calculations
+- exports to HTML, PDF, Word, and portable Markdown
+
+The full product specification is [concept.md](concept.md).
+
+## Status
+
+Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed. It can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
+
+## Tech Stack
+
+- [.NET 10](https://dotnet.microsoft.com/) and C#
+- [Blazor Hybrid](https://learn.microsoft.com/en-us/aspnet/core/blazor/hybrid/) hosted in [.NET MAUI](https://learn.microsoft.com/en-us/dotnet/maui/), rendering in WebView2
+- [CodeMirror 6](https://codemirror.net/) for the editor and [Markdig](https://github.com/xoofx/markdig) for Markdown
+- xUnit, bUnit, and coverlet for tests and coverage
+
+Windows is the only platform built for now. The full rationale, the fallback (native WPF), and the libraries are in [docs/design.md](docs/design.md#tech-stack).
+
+## Running Locally
+
+Prerequisites, on Windows 10 (1809) or later:
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- The MAUI Windows workload. Install it from a terminal running as administrator: `dotnet workload install maui-windows`
+- WebView2 Runtime. It is included with Windows 11; on Windows 10, install the [Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+- [Node.js](https://nodejs.org/) 24 or later, with npm. The build uses it to bundle the editor's JavaScript (see [The editor bundle](#the-editor-bundle)).
+
+Build and run:
+
+```
+dotnet build Bugadillo.slnx
+dotnet run --project src/Bugadillo.App/Bugadillo.App.csproj
+```
+
+The app is unpackaged (`WindowsPackageType=None`), so it runs directly from the build output without Developer Mode or an installer.
+
+### Debugging in VS Code
+
+With the [C# Dev Kit](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csdevkit) extension installed, press F5 or choose **Bugadillo (Windows)** in the Run and Debug view. It builds the solution (the `build` task in `.vscode/tasks.json`), then launches the app under the .NET debugger, so breakpoints in C# code work. **Terminal > Run Task > test** runs the tests.
+
+To inspect the web view's HTML, CSS, and JavaScript in a Debug build, right-click in the window and choose **Inspect**. Browser shortcuts such as F12 are turned off, even in Debug builds.
+
+### The editor bundle
+
+The editor is [CodeMirror 6](https://codemirror.net/), written as a small JavaScript module in `src/Bugadillo.UI/Editor/src/`. Building `Bugadillo.UI` runs two steps automatically:
+
+1. `npm ci` in `src/Bugadillo.UI/Editor/`, only when `package-lock.json` has changed since the last install
+2. `npm run build`, which uses esbuild to bundle the module into `src/Bugadillo.UI/wwwroot/editor.js`, only when the editor's source or packages have changed
+
+`editor.js` is generated and ignored by git. To add or update an editor package, run `npm install --save-exact <package>` in `src/Bugadillo.UI/Editor/` and commit both `package.json` and `package-lock.json`.
+
+### Environment settings and logging
+
+Tunable constants live in `src/Bugadillo.App/Environment/`. Both files are compiled into the app:
+
+- `environment.json`: production defaults.
+- `environment.Debug.json`: overrides for Debug builds only. It turns on logging at Debug level, with stack traces.
+
+Any setting can be overridden with an environment variable that has the `BUGADILLO_` prefix and uses `__` between section and key. Names are not case-sensitive.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `BUGADILLO_LOGGING__ENABLED` | Turns file logging on or off | `false` (Release), `true` (Debug) |
+| `BUGADILLO_LOGGING__MINIMUMLEVEL` | Lowest level written: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None` | `Warning` (Release), `Debug` (Debug) |
+| `BUGADILLO_LOGGING__INCLUDEEXCEPTIONDETAIL` | Writes full stack traces instead of only the exception type and message | `false` (Release), `true` (Debug) |
+| `BUGADILLO_LOGGING__MAXFILESIZEBYTES` | Size at which a log file rolls over to a new file | `1048576` |
+| `BUGADILLO_LOGGING__RETAINEDFILECOUNT` | Number of log files kept before the oldest is deleted | `5` |
+
+Logs are written to `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\logs\`. The folder name comes from the publisher display name in `Platforms/Windows/Package.appxmanifest` and the `ApplicationId` in `Bugadillo.App.csproj`. Changing either one moves the app's data folder. After changing them, rebuild with `dotnet build --no-incremental`; an incremental build can keep the old values in the generated assembly info.
+
+## Running Tests
+
+```
+dotnet test Bugadillo.slnx
+```
+
+With coverage:
+
+```
+dotnet test Bugadillo.slnx --collect:"XPlat Code Coverage"
+```
+
+This writes a Cobertura report (`coverage.cobertura.xml`) under each test project's `TestResults` folder. The settings in `coverage.runsettings` (used automatically by the test project) leave compiler-generated code, such as generated regular expressions, out of the figures. The target is 85% line coverage of non-UI code (`Bugadillo.Core`).
+
+## File Structure
+
+```
+/
+├── Bugadillo.slnx                  Solution
+├── Directory.Build.props           Build settings shared by every project (nullable on, warnings as errors)
+├── coverage.runsettings            Code coverage settings used by the test project
+├── .editorconfig                   Formatting rules (UTF-8, LF, 4-space indents)
+├── src/
+│   ├── Bugadillo.Core/             Application logic. Plain .NET with no UI or MAUI references.
+│   │   ├── Configuration/          Loading environment files and binding settings
+│   │   ├── Logging/                File logging and unhandled-exception logging
+│   │   └── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and footnote editing
+│   ├── Bugadillo.UI/               Razor components shared by every host
+│   │   ├── Editor/                 CodeMirror editor source and npm packages (bundled at build time)
+│   │   │   └── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js
+│   │   ├── Shell.razor             Root component: the main window layout
+│   │   ├── DocumentPane.razor      A document with its header and edit/preview toggle
+│   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor
+│   │   └── wwwroot/                Static assets served to the web view, including the generated editor.js
+│   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
+│       ├── Environment/            Environment settings files
+│       ├── Platforms/Windows/      Windows entry point and WebView2 settings
+│       ├── Resources/              App icon and splash screen
+│       └── wwwroot/                Host page (index.html) and global CSS, including the color variables
+├── tests/
+│   └── Bugadillo.Core.Tests/       xUnit tests for Bugadillo.Core
+├── docs/
+│   ├── design.md                   Design and architecture decisions
+│   └── file-structure.md           Files in a notes project and in user application data
+├── concept.md                      Product specification
+├── tasks.md                        Ordered task list
+├── plan.md                         Workflow, open questions, deferred work
+├── retro.md                        Retrospective log for each task
+├── claude.md                       Working agreement for the AI developer
+└── skills.md                       Project review checklist
+```
+
+## Adding New Components
+
+- **Logic** goes in `Bugadillo.Core`, in a folder named for its area, such as `Configuration/` or `Logging/`. Tests go in `tests/Bugadillo.Core.Tests`, in a folder with the same name.
+- **UI components** go in `Bugadillo.UI` as `.razor` files, with styles in a matching `.razor.css` file. Scoped styles are bundled into the app automatically. Use the color variables from `Bugadillo.App/wwwroot/app.css` (`var(--text)`, `var(--border)`, and so on) rather than literal colors, so the planned dark theme only needs to redefine the variables.
+- **Editor features** (CodeMirror extensions and commands) go in `Bugadillo.UI/Editor/src/`. Keep text-processing logic in C# in `Bugadillo.Core` where possible, and call it from the editor, so it can be unit tested.
+- **Platform services** (file access, clipboard, dialogs): define the interface in `Bugadillo.Core`, then implement it in `Bugadillo.App/Platforms/<Platform>/`. Register it in `MauiProgram.cs`.
+- **Tunable constants**: create a settings class in `Bugadillo.Core` with a `SectionName` constant and default values. Add its section to `environment.json`, then read it in `MauiProgram.cs` with `SettingsReader.Read<T>`.
+
+## Project Settings Reference
+
+The full `project.bdproj` schema is in [docs/file-structure.md](docs/file-structure.md#project-file). This section explains the settings whose behavior needs more than a one-line comment.
+
+### `footnotes.onDelete`
+
+What happens to the rest of a footnote when an edit deletes its last reference, or its definition. It runs once editing pauses after the deletion, and only affects footnotes that deletion changed.
+
+| Value | Effect |
+|---|---|
+| `comment` (default) | The remaining part is wrapped in an HTML comment, `<!-- [^1]: text -->` for a definition or `<!--[^1]-->` for a reference. It stays in the file but is ignored. |
+| `delete` | The remaining part is deleted. |
+| `nothing` | The remaining part is left as it is. |
+
+The remaining footnotes are then renumbered, and their definitions reordered, in the same undo step. Commented-out footnotes are left as they are, keeping their old number.
+
+Commenting out a whole reference or definition (for example with Ctrl + /) counts as removing it. Unless the setting is `nothing`, the other part is then commented out too. This happens with `delete` as well, so commenting never deletes anything.
+
+To move a footnote reference, cut it and paste it somewhere else. As long as the paste is the next edit after the cut, the footnote keeps its definition. Its number changes only if the move changes the footnotes' order.
+
+To bring back a commented definition:
+1. Type `[^` where its reference was.
+2. Undo once to remove the generated definition.
+3. Uncomment the old definition.
+
+The new reference gets the commented definition's old number when it's back in its original position. If the numbers don't match, change the reference's number to match the definition.
+
+When a label is reused, only the reference or definition that was actually removed counts. Its own partner is affected, and other footnotes with the same label aren't. See [design.md](docs/design.md#atypical-markdown-syntax) for how reused labels pair up.
+
+### `exports.restartFootnoteNumbering`
+
+For paged exports (Word, PDF): when `true`, footnote numbers restart at 1 on each page. The numbers shown are worked out at export time, so the note's own labels don't need to change. When `false`, footnotes are numbered continuously through the document. Default: `false`.
+
+If a label appears more than once, its references and definitions pair in order: the first `[^1]` reference with the first `[^1]` definition, and so on. The preview shows each pair as a separate footnote, and the editor gives each pair its own number when it next renumbers. Exports and the preview number footnotes by their position, not their label, so this setting is what decides whether the numbers shown restart.
+
+### `preview.keepFootnotesBeforePageBreaks`
+
+Only used when `exports.footnotePlacement` is `page`. When it's `true`, the preview, which isn't paginated, shows each footnote's definition before the next `\\\` page break after its reference, the way the footnotes will fall in a paged export. When it's `false`, or footnotes are placed at the end, the preview lists all footnotes at the end of the note. Default: `true`.
+
+## Notes Projects Under Version Control
+
+A notes project (a folder of notes opened in the program, not this source code) can be kept in version control. Teams usually shouldn't share one person's bookmarks, so this is the suggested `.gitignore` for a notes project. It will grow as features are added:
+
+```gitignore
+# Personal bookmarks and kept dog-ears.
+# Alternatively, set bookmarks.location to "user" in the project file to keep them outside the project.
+bookmarks.yaml
+```
+
+The file formats are described in [docs/file-structure.md](docs/file-structure.md).
+
+## Version Control
+
+The project uses [GitFlow](https://nvie.com/posts/a-successful-git-branching-model/):
+
+- `main` holds released versions only. Each release is tagged with its version.
+- `develop` is the integration branch.
+- `feature/<name>` branches come from `develop` and merge back into it.
+- `release/<version>` branches come from `develop`, take only stabilization fixes, and merge into both `main` and `develop`.
+- `hotfix/<name>` branches come from `main` for urgent production fixes and merge into both `main` and `develop`.
+
+## Code Review
+
+All changes go through a pull request reviewed by the lead engineer before merging. Reviewers check the change against:
+
+- the working agreement in [claude.md](claude.md): security, error handling, readability, modularity, tests, and documentation
+- the project review checklist in [skills.md](skills.md): consistency, potential bugs and performance issues, redundant code, all tests passing, coverage at target, and documentation up to date
+
+## Documentation
+
+| Document | Audience | Purpose |
+|---|---|---|
+| [concept.md](concept.md) | Developers | Product specification |
+| [docs/design.md](docs/design.md) | Developers | Tech stack, architecture, design decisions and their rationale |
+| [docs/file-structure.md](docs/file-structure.md) | Developers | Files in a notes project and in user application data, and their formats |
+| [plan.md](plan.md) | Developers | Workflow, open questions, deferred work |
+| [retro.md](retro.md) | Developers | Retrospective log for each task |
+| [tasks.md](tasks.md) | Developers | Ordered task list |
+
+Planned documents, to be added when there is something to describe: deployment, maintenance, emergency response, and a user guide.

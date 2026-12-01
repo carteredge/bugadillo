@@ -1,0 +1,48 @@
+.shell {
+    display: grid;
+    grid-template-columns: 16rem 1fr;
+    grid-template-rows: auto auto 1fr auto;
+    grid-template-areas:
+        "toolbar toolbar"
+        "side-panel tabs"
+        "side-panel document"
+        "status-bar status-bar";
+    height: 100%;
+}
+
+.toolbar {
+    grid-area: toolbar;
+    min-height: 2rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.side-panel {
+    grid-area: side-panel;
+    border-right: 1px solid var(--border);
+    overflow: auto;
+}
+
+.tabs {
+    grid-area: tabs;
+    min-height: 2rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.document {
+    grid-area: document;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.error-panel {
+    margin: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--error-border);
+    background: var(--error-background);
+}
+
+.status-bar {
+    grid-area: status-bar;
+    min-height: 1.5rem;
+    border-top: 1px solid var(--border);
+}

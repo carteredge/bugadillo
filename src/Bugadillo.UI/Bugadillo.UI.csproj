@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Editor\node_modules\**</DefaultItemExcludes>
+    <EditorDirectory>$(MSBuildProjectDirectory)\Editor</EditorDirectory>
+    <EditorBundle>wwwroot\editor.js</EditorBundle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SupportedPlatform Include="browser" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bugadillo.Core\Bugadillo.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EditorSource Include="Editor\src\**\*.js;Editor\package.json;Editor\package-lock.json" />
+  </ItemGroup>
+
+  <Target Name="RestoreEditorPackages"
+          BeforeTargets="BuildEditorBundle"
+          Inputs="Editor\package-lock.json"
+          Outputs="Editor\node_modules\.package-lock.json">
+    <Exec Command="npm ci" WorkingDirectory="$(EditorDirectory)" />
+  </Target>
+
+  <Target Name="BuildEditorBundle"
+          BeforeTargets="BeforeBuild"
+          Inputs="@(EditorSource)"
+          Outputs="$(EditorBundle)">
+    <Exec Command="npm run build" WorkingDirectory="$(EditorDirectory)" />
+  </Target>
+
+  <!-- On a clean build the bundle doesn't exist when wwwroot is globbed, so it is added after it is built. -->
+  <Target Name="IncludeEditorBundle" AfterTargets="BuildEditorBundle">
+    <ItemGroup>
+      <Content Include="$(EditorBundle)" Exclude="@(Content)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

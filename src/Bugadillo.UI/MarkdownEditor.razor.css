@@ -1,0 +1,7 @@
+.markdown-editor {
+    height: 100%;
+}
+
+.markdown-editor.hidden {
+    display: none;
+}

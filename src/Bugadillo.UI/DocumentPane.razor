@@ -1,0 +1,50 @@
+@inject MarkdownRenderer Renderer
+
+<div class="document-pane">
+    <div class="document-header">
+        <button type="button" class="mode-toggle" aria-pressed="@isPreview" @onclick="ToggleModeAsync">
+            @(isPreview ? "Edit" : "Preview")
+        </button>
+    </div>
+    <div class="document-body">
+        <MarkdownEditor @ref="editor" Class="@(isPreview ? "hidden" : null)" />
+        @if (isPreview)
+        {
+            <article class="preview">@((MarkupString)previewHtml)</article>
+        }
+    </div>
+</div>
+
+@code {
+    private MarkdownEditor? editor;
+    private bool isPreview;
+    private bool focusEditorAfterRender;
+    private string previewHtml = string.Empty;
+
+    private async Task ToggleModeAsync()
+    {
+        if (editor is null)
+        {
+            return;
+        }
+
+        if (isPreview)
+        {
+            isPreview = false;
+            focusEditorAfterRender = true;
+            return;
+        }
+
+        previewHtml = Renderer.RenderHtml(await editor.GetTextAsync());
+        isPreview = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusEditorAfterRender && editor is not null)
+        {
+            focusEditorAfterRender = false;
+            await editor.FocusAsync();
+        }
+    }
+}
