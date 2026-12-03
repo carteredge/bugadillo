@@ -29,6 +29,7 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    font-size: calc(1rem * var(--document-zoom, 1));
 }
 
 .preview {

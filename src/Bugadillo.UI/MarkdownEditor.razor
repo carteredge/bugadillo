@@ -44,6 +44,22 @@
     public int? FootnoteReferenceEnd(string text, int position) =>
         Footnotes.ReferenceEndForDefinitionAt(text, position);
 
+    [JSInvokable]
+    public CommentToggle ToggleComment(string text, int selectionFrom, int selectionTo) =>
+        HtmlComments.Toggle(text, selectionFrom, selectionTo);
+
+    [JSInvokable]
+    public IReadOnlyList<string> PreserveCase(string[] matches, string[] replacements) =>
+        PreservedCase.Apply(matches, replacements);
+
+    public async Task RemeasureAsync()
+    {
+        if (editor is not null)
+        {
+            await editor.InvokeVoidAsync("remeasure");
+        }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
@@ -53,7 +69,14 @@
 
         selfReference = DotNetObjectReference.Create(this);
         module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-        var options = new { footnoteCleanupDelay = Settings.FootnoteCleanupDelayMilliseconds };
+        var options = new
+        {
+            footnoteCleanupDelay = Settings.FootnoteCleanupDelayMilliseconds,
+            findMatchCountLimit = Settings.FindMatchCountLimit,
+            dragThreshold = Settings.DragThresholdPixels,
+            dragScrollMargin = Settings.DragScrollMarginPixels,
+            shortcuts = Shortcuts.EditorBindings(),
+        };
         editor = await module.InvokeAsync<IJSObjectReference>("createEditor", container, InitialText, selfReference, options);
         await FocusAsync();
     }

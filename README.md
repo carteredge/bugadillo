@@ -12,7 +12,7 @@ The full product specification is [concept.md](concept.md).
 
 ## Status
 
-Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed. It can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
+Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed, with the editor's keyboard shortcuts, find and replace, and zoom. It can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
 
 ## Tech Stack
 
@@ -40,6 +40,8 @@ dotnet run --project src/Bugadillo.App/Bugadillo.App.csproj
 ```
 
 The app is unpackaged (`WindowsPackageType=None`), so it runs directly from the build output without Developer Mode or an installer.
+
+**Smart App Control:** on Windows 11 machines where [Smart App Control](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview) is on, builds are blocked unpredictably. It judges each unsigned file by its contents using Microsoft's cloud reputation service, and every rebuild produces new files, so the app, the tests, or coverage runs fail to load at random. Blocked files are listed in Event Viewer under Applications and Services Logs → Microsoft → Windows → CodeIntegrity → Operational (event 3077). Self-signed certificates don't help: Smart App Control only accepts certificates from Microsoft's Trusted Root Program, and it has no per-app exceptions. The options are to turn Smart App Control off on the development machine (the current choice), develop in a virtual machine where it's off, or pay for a trusted signing certificate. Signing will be needed for distribution anyway (see the installer item in [plan.md](plan.md)).
 
 ### Debugging in VS Code
 
@@ -100,15 +102,22 @@ This writes a Cobertura report (`coverage.cobertura.xml`) under each test projec
 ├── src/
 │   ├── Bugadillo.Core/             Application logic. Plain .NET with no UI or MAUI references.
 │   │   ├── Configuration/          Loading environment files and binding settings
+│   │   ├── Display/                Document zoom
+│   │   ├── Keyboard/               The shortcut registry and application commands
 │   │   ├── Logging/                File logging and unhandled-exception logging
-│   │   └── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and footnote editing
+│   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, footnote editing, and comment toggling
+│   │   └── Search/                 Find and replace rules, such as preserving case
 │   ├── Bugadillo.UI/               Razor components shared by every host
 │   │   ├── Editor/                 CodeMirror editor source and npm packages (bundled at build time)
-│   │   │   └── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js
-│   │   ├── Shell.razor             Root component: the main window layout
-│   │   ├── DocumentPane.razor      A document with its header and edit/preview toggle
+│   │   │   └── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js,
+│   │   │                           keymap.js (editor keys), comments.js (Ctrl + /), findPanel.js (find and replace bar),
+│   │   │                           searchArea.js (find in selection), replace.js (replace with preserve case),
+│   │   │                           lineSelection.js (selecting lines from the left margin), dragMove.js (moving dragged text)
+│   │   ├── Shell.razor             Root component: the main window layout and application shortcuts
+│   │   ├── DocumentPane.razor      A document with its header, edit/preview toggle, and zoom
 │   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor
-│   │   └── wwwroot/                Static assets served to the web view, including the generated editor.js
+│   │   └── wwwroot/                Static assets served to the web view: the generated editor.js, and shortcuts.js
+│   │                               (application shortcuts, not bundled)
 │   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
 │       ├── Environment/            Environment settings files
 │       ├── Platforms/Windows/      Windows entry point and WebView2 settings
@@ -132,6 +141,7 @@ This writes a Cobertura report (`coverage.cobertura.xml`) under each test projec
 - **Logic** goes in `Bugadillo.Core`, in a folder named for its area, such as `Configuration/` or `Logging/`. Tests go in `tests/Bugadillo.Core.Tests`, in a folder with the same name.
 - **UI components** go in `Bugadillo.UI` as `.razor` files, with styles in a matching `.razor.css` file. Scoped styles are bundled into the app automatically. Use the color variables from `Bugadillo.App/wwwroot/app.css` (`var(--text)`, `var(--border)`, and so on) rather than literal colors, so the planned dark theme only needs to redefine the variables.
 - **Editor features** (CodeMirror extensions and commands) go in `Bugadillo.UI/Editor/src/`. Keep text-processing logic in C# in `Bugadillo.Core` where possible, and call it from the editor, so it can be unit tested.
+- **Keyboard shortcuts**: add the command name to `Commands` and its keys to `Shortcuts.All` in `Bugadillo.Core/Keyboard/Shortcuts.cs`, with a scope. For an `Editor` shortcut, add a handler with the same name to `commandHandlers` in `Editor/src/keymap.js`. For an `Application` shortcut, handle it in `ApplicationCommands`. A test checks that no key is bound twice. See [docs/design.md](docs/design.md#keyboard-shortcuts).
 - **Platform services** (file access, clipboard, dialogs): define the interface in `Bugadillo.Core`, then implement it in `Bugadillo.App/Platforms/<Platform>/`. Register it in `MauiProgram.cs`.
 - **Tunable constants**: create a settings class in `Bugadillo.Core` with a `SectionName` constant and default values. Add its section to `environment.json`, then read it in `MauiProgram.cs` with `SettingsReader.Read<T>`.
 
@@ -154,6 +164,8 @@ The remaining footnotes are then renumbered, and their definitions reordered, in
 Commenting out a whole reference or definition (for example with Ctrl + /) counts as removing it. Unless the setting is `nothing`, the other part is then commented out too. This happens with `delete` as well, so commenting never deletes anything.
 
 To move a footnote reference, cut it and paste it somewhere else. As long as the paste is the next edit after the cut, the footnote keeps its definition. Its number changes only if the move changes the footnotes' order.
+
+Known limitation: if you make any other edit between the cut and the paste, the cut is treated as a deletion. The footnote's definition is then handled by `footnotes.onDelete`, and the pasted reference doesn't get its definition back.
 
 To bring back a commented definition:
 1. Type `[^` where its reference was.

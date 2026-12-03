@@ -32,11 +32,20 @@ public sealed class SettingsReaderTests
     [Fact]
     public void Read_BindsEditorSettings()
     {
-        var configuration = Configuration(new() { ["Editor:FootnoteCleanupDelayMilliseconds"] = "250" });
+        var configuration = Configuration(new()
+        {
+            ["Editor:FootnoteCleanupDelayMilliseconds"] = "250",
+            ["Editor:FindMatchCountLimit"] = "500",
+            ["Editor:DragThresholdPixels"] = "8",
+            ["Editor:DragScrollMarginPixels"] = "30",
+        });
 
         var result = SettingsReader.Read<EditorSettings>(configuration, EditorSettings.SectionName);
 
         Assert.Equal(250, result.Settings.FootnoteCleanupDelayMilliseconds);
+        Assert.Equal(500, result.Settings.FindMatchCountLimit);
+        Assert.Equal(8, result.Settings.DragThresholdPixels);
+        Assert.Equal(30, result.Settings.DragScrollMarginPixels);
     }
 
     [Fact]

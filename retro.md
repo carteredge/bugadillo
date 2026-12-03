@@ -2,6 +2,58 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Task 8 follow-ups (from the engineer's manual testing)
+
+**Done:**
+- Ctrl + / on part of a comment uncomments only that part and splits the comment around it.
+- Find bar:
+  - Find in selection keeps the editor's selection when it's turned on or off. The search area has its own highlight.
+  - Added the preserve case option, with the rule in C# (`PreservedCase`).
+  - Ctrl + F and Ctrl + H refocus an open bar and take text the user selected. A match selected by find doesn't replace the query.
+  - Undo and redo after a replace act on the note.
+  - The tab order is find, then replace, then the rest, with close last. The close button is at the far right.
+  - The whole word icon is underlined.
+- The app now logs when its window opens and closes and when the process exits.
+- Second round: clicking in the left margin selects a line, the find bar shows a match count ("3 of 12"), and Ctrl + H always focuses the find field. The bar never had a count before; the engineer had expected one, and it's added now with a limit in the environment file.
+- Third round: dragging selected text started a new selection instead of moving the text. CodeMirror uses native drag and drop, which doesn't complete in the WebView2 host. `dragMove.js` now moves the text with mouse events. It hasn't been confirmed whether native drag fails in WebView2 itself or in MAUI's BlazorWebView layer; the mouse-event version works either way.
+- Also fixed: the "No matches" status didn't update while typing, because the panel skipped queries it had made itself.
+- 260 tests pass, with 100% line and branch coverage of the changed C# classes, and 99.7% line, 98.0% branch overall. Application Control blocked nothing this run, so the renderer tests ran again.
+
+**Went wrong:**
+- The engineer found a Bugadillo.App process still running with no window. I checked what I had run. Earlier in task 8, a running app (process 32156) locked the build output. According to the log, that app started at 11:06 on December 1. My own test launches that day were at 9:24 and 9:57, and each was stopped by its process ID after 8 seconds. The log has nothing from that run after the editor script loaded, so the cause can't be told from it. The new lifecycle log entries will show whether a window closed without its process exiting.
+
+- Manual testing was then blocked as well. The CodeIntegrity event log showed Smart App Control blocking `Bugadillo.App.dll`. The engineer asked for a self-signed certificate. Smart App Control doesn't accept those, so none was made. The engineer turned Smart App Control off on the development machine.
+
+**To change:**
+- After launching the app for a check, confirm the process has exited, not just that it was asked to stop.
+- When something fails to load, read the CodeIntegrity event log first. It names the exact file that was blocked.
+- Focus once it leaves the find bar is unclear. This is recorded in plan.md for when the rest of the app exists.
+
+## Task 8: Add text editor keyboard shortcuts
+
+**Done:**
+- The engineer set the scope: the editor's keys, in-editor find and replace, and zoom. Tab, save, explorer, Alt menu, and project-wide find shortcuts wait for their own tasks.
+- Added a C# shortcut registry (`Shortcuts`). It has three scopes: editor, application, and native. Menus will take their labels from it.
+- Replaced CodeMirror's default keymap with an explicit one. The defaults bound Alt + letter keys that the menus will need. Added the missing Ctrl+Shift+Z redo.
+- Ctrl + / now toggles comments using `HtmlComments.Toggle` in C#, with the rules the engineer approved. Alt+Up/Down stays with CodeMirror, and design.md now records that exception to the "text operations in C#" rule.
+- Installed `@codemirror/search` 6.7.2, with the engineer's approval. The custom find bar sits on top of it: find only by default, and expandable to replace.
+- Added zoom for the document pane, with limits in the environment file.
+- Moved Markdig's code and front-matter detection into `LiteralRegions`, shared by the footnote scanner and the comment toggle.
+- Wrote 81 new tests (237 total).
+
+**Went well:**
+- Writing the expected results out by hand from the stated rules, before running anything, caught one wrong expectation in my own test.
+- Reading the coverage report showed two missing cases, which became tests. It also showed a compiler-generated branch, which an explicit `ToString()` removed.
+
+**Went wrong:**
+- Application Control blocked `AngleSharp.Css.dll` this time, a third-party library. All 34 preview renderer tests failed to load it. The other 203 tests passed. Coverage could be collected this time, at 84.7% overall, low only because the renderer went unexercised. The new code has 100% line and branch coverage.
+- The full solution build couldn't run because the app was open and locked its output. The UI and test projects were built on their own.
+- The engineer asked after the install whether the newer search release, 6.7.3, fixed anything critical. I should have read its changelog before recommending a version. It fixes two edge cases in whole-word search, and nothing security-related. The engineer judged a fix release that small to be low risk, and it was upgraded to 6.7.3 at the end of the task.
+
+**To change:**
+- When recommending a package version, read the changelogs of any newer releases first, and say what they fix.
+- The editor keys, find bar, and zoom can't be exercised from here. They need the engineer's manual check.
+
 ## Task 7: Add additional/atypical Markdown syntax
 
 **Done:**

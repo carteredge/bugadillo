@@ -37,22 +37,29 @@ Items decided against for now, or postponed to a later stage:
 - **A more beginner-friendly alternative to CSS for styles.**
 - **Hidden project directory:** only if a feature such as search indexing outgrows the project file.
 - **Footnotes before page breaks in the preview:** implement `preview.keepFootnotesBeforePageBreaks` (see the README) once project settings can be read in the file handling task. The renderer will need to split the note at page breaks and render each section's footnotes before its break.
-- **Footnote numbering that restarts at in-app page breaks:** the editor currently numbers footnotes continuously through the note, and splits any reused labels into separate numbers. Decide how restarting per `\\\` page break should work in the editor's own renumbering, and how it relates to `exports.restartFootnoteNumbering` and `preview.keepFootnotesBeforePageBreaks`. Raised by the engineer during the task 7 follow-ups and postponed so the current footnote fixes could be finished first.
-- **Footnote styles (own task, after exports):** a setting for how footnote numbers are displayed in the preview and exports. Source labels stay numeric, and only the display changes. The styles are:
-  - numbers
-  - Roman numerals
-  - letters
-  - multiple asterisks (`*`, `**`, `***`, ...)
-  - UN style
-  - traditional symbols: `*`, `†`, `‡`, `§`, `‖`, `¶`, then doubled (`**`, `††`, ...), and so on
-  
-  It was postponed because it isn't small:
-  - The preview needs its own Markdig renderers for footnote references and the footnote list, because Markdig writes plain numbers.
-  - It needs project settings, which arrive with file handling.
-  - It should be built alongside exports, which display the same numbers.
-  
-  To settle before starting: the exact UN-style sequence (described as "starts with multiple asterisks, then uses the other traditional symbols"), and whether the style should apply per document or per export format.
+- **Footnote styles and paging (own task, after exports):** covers the two items below.
+  - **Paging:** the editor currently numbers footnotes continuously through the note, and splits any reused labels into separate numbers. Decide how restarting per `\\\` page break should work in the editor's own renumbering, and how it relates to `exports.restartFootnoteNumbering` and `preview.keepFootnotesBeforePageBreaks`. Raised by the engineer during the task 7 follow-ups and postponed so the current footnote fixes could be finished first. The preview side, `preview.keepFootnotesBeforePageBreaks`, is listed separately above because it can be done as soon as project settings exist.
+  - **Styles:** a setting for how footnote numbers are displayed in the preview and exports. Source labels stay numeric, and only the display changes. The styles are:
+    - numbers
+    - Roman numerals
+    - letters
+    - multiple asterisks (`*`, `**`, `***`, ...)
+    - UN style
+    - traditional symbols: `*`, `†`, `‡`, `§`, `‖`, `¶`, then doubled (`**`, `††`, ...), and so on
+
+    It was postponed because it isn't small:
+    - The preview needs its own Markdig renderers for footnote references and the footnote list, because Markdig writes plain numbers.
+    - It needs project settings, which arrive with file handling.
+    - It should be built alongside exports, which display the same numbers.
+
+    To settle before starting: the exact UN-style sequence (described as "starts with multiple asterisks, then uses the other traditional symbols"), and whether the style should apply per document or per export format.
+- **Focus management across components:** once focus leaves the find bar (for example, by tabbing past its close button), it isn't clear where it goes. Raised by the engineer after task 8. Address it once the rest of the app is in place, and define focus movement for all components together.
+- **Find in selection shortcut:** VS Code uses Alt + L, which the app keeps free for menus. Find in selection has no shortcut until the menus settle which keys are free.
 - **Keep tables sorted:** an option to keep a Markdown table sorted automatically as rows are added. It would need the sort to be stored in the note's `tables` front matter, which currently stores only filters.
+
+## Test Debt
+
+- **Test runs were partly blocked by Windows Smart App Control.** At different times it blocked coverlet's instrumented `Bugadillo.Core.dll`, newly built test DLLs, a third-party library in the test output (`AngleSharp.Css.dll`), and finally the app's own `Bugadillo.App.dll`. It judges each new unsigned build file separately, so the blocks came and went. After the task 8 follow-ups, the engineer reluctantly turned Smart App Control off on the development machine, because the alternatives (a paid signing certificate or a separate virtual machine) weren't worth it at this stage. Self-signed certificates were ruled out, since Smart App Control doesn't accept them. See the README's Running Locally section. The last full run had all 260 tests passing, with 99.7% line and 98.0% branch coverage. If a test fails to load again, check the CodeIntegrity event log first.
 
 ## Performance Checks
 

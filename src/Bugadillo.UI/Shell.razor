@@ -1,3 +1,9 @@
+@using Microsoft.Extensions.Logging
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ApplicationCommands Commands
+@inject ILogger<Shell> Logger
+
 <ErrorBoundary>
     <ChildContent>
         <div class="shell">
@@ -16,3 +22,56 @@
         </div>
     </ErrorContent>
 </ErrorBoundary>
+
+@code {
+    private const string ShortcutsModulePath = "./_content/Bugadillo.UI/shortcuts.js";
+
+    private IJSObjectReference? shortcutsModule;
+    private IJSObjectReference? shortcutsRegistration;
+    private DotNetObjectReference<Shell>? selfReference;
+
+    [JSInvokable]
+    public void RunCommand(string command)
+    {
+        if (!Commands.Run(command))
+        {
+            Logger.LogWarning("No application command is named {Command}.", command);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        selfReference = DotNetObjectReference.Create(this);
+        shortcutsModule = await JS.InvokeAsync<IJSObjectReference>("import", ShortcutsModulePath);
+        shortcutsRegistration = await shortcutsModule.InvokeAsync<IJSObjectReference>(
+            "registerApplicationShortcuts", selfReference, Shortcuts.ApplicationBindings());
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (shortcutsRegistration is not null)
+            {
+                await shortcutsRegistration.InvokeVoidAsync("dispose");
+                await shortcutsRegistration.DisposeAsync();
+            }
+
+            if (shortcutsModule is not null)
+            {
+                await shortcutsModule.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

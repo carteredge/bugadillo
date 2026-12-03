@@ -51,7 +51,7 @@ The baseline passes. Most of the install size is the Windows SDK and WinUI libra
 ### Rules that follow from the stack
 
 - **Only host projects use MAUI APIs.** Platform services (storage, clipboard, file pickers, windows) sit behind interfaces, with an implementation for each platform. This keeps the WPF fallback and future platforms cheap.
-- **Text operations are plain C# functions.** Sorting, comment toggling, moving blocks, renumbering footnotes, and clearing formatting are written in C#. The editor's JavaScript only connects key presses to them. The functions are called on demand, not on every keystroke, so the round trip between JavaScript and C# is not a cost.
+- **Text operations are plain C# functions.** Sorting, comment toggling, renumbering footnotes, and clearing formatting are written in C#. The editor's JavaScript only connects key presses to them. The functions are called on demand, not on every keystroke, so the round trip between JavaScript and C# is not a cost. Operations that CodeMirror already performs exactly as specified, such as moving lines with Alt+Up/Down, are not reimplemented in C#.
 - **WebView2 browser shortcuts are disabled** (`AreBrowserAcceleratorKeysEnabled = false`). The app handles every shortcut itself. Without this, WebView2 intercepts shortcuts such as Ctrl+F, Ctrl+P, Ctrl+Plus/Minus, and Ctrl+R.
 - **Files dropped onto the window are handled by the app.** WebView2 opens a dropped file by default. Dropped file paths reach C# through WebView2's API for passing file objects to the host, because the browser side cannot see paths.
 - **Menus are built in HTML.** One component provides the menu bar, context menus, and toolbar drop-downs. It follows Windows keyboard conventions: Alt toggles menu-bar focus and shows the shortcut letters, Alt+letter opens a menu, arrow keys navigate, Enter activates, Esc closes one level, and focus returns when the menu closes. It uses ARIA menu roles for screen readers, takes shortcut labels from the same registry that handles the shortcuts, and flips or shifts submenus that would extend past the window edge. MAUI's native menu bar was not used because it exists only on Windows and macOS and sits outside the web view, which would split keyboard focus between native and HTML menus.
@@ -63,7 +63,7 @@ The baseline passes. Most of the install size is the Windows SDK and WinUI libra
 | Need | Library | License |
 |---|---|---|
 | Markdown | [Markdig](https://github.com/xoofx/markdig), with custom extensions for this project's syntax | BSD-2-Clause |
-| Editor | [CodeMirror 6](https://codemirror.net/). It is lightweight and works well on mobile; Monaco does not. | MIT |
+| Editor | [CodeMirror 6](https://codemirror.net/). It is lightweight and works well on mobile; Monaco does not. In-editor find uses its [`@codemirror/search`](https://github.com/codemirror/search) package. | MIT |
 | YAML | [YamlDotNet](https://github.com/aaubry/YamlDotNet) | MIT |
 | HTML sanitizing | [HtmlSanitizer](https://github.com/mganss/HtmlSanitizer) | MIT |
 | Spellcheck | [WeCantSpell.Hunspell](https://github.com/aarondandy/WeCantSpell.Hunspell), with Hunspell-format dictionaries. Each dictionary's license is checked separately. | MPL 1.1 / GPL 2.0 / LGPL 2.1, inherited from Hunspell |
@@ -104,6 +104,7 @@ All file access (list, read, write, move, delete, watch for changes) goes throug
 - File logging is off unless enabled by the environment file or the `BUGADILLO_LOGGING__ENABLED` environment variable.
 - By default, only an exception's type and message are logged. Full stack traces must be turned on explicitly (`IncludeExceptionDetail`), because they can contain file paths and other details that shouldn't leak.
 - Logs are stored in the user's application data directory, never in the project.
+- The app logs when its window opens and closes and when the process exits, with the process ID, at Information level (so Debug builds log them, and production only if the level is lowered). A process that keeps running after its window has closed shows "Window closed" without a matching "Process exiting".
 
 ### Configuration constants
 
@@ -179,7 +180,7 @@ A note's title is its first H1. A templated note's title is the first template p
 The default is a toggle between edit mode and preview mode. A setting offers a split view showing both side by side.
 
 **Implementation:**
-- **Editor:** CodeMirror 6, assembled from individual packages (`state`, `view`, `commands`, `language`, `lang-markdown`) rather than its `basicSetup`, which adds line numbers, code folding, and autocomplete that a notes editor doesn't need. The browser's own spellcheck is turned off in the editor; spellcheck is its own task.
+- **Editor:** CodeMirror 6, assembled from individual packages (`state`, `view`, `commands`, `language`, `lang-markdown`, `search`) rather than its `basicSetup`, which adds line numbers, code folding, and autocomplete that a notes editor doesn't need. The browser's own spellcheck is turned off in the editor; spellcheck is its own task.
 - **Preview:** rendered in C# by `MarkdownRenderer`. Markdig converts the Markdown with front matter skipped, pipe tables, bare-URL links, and GitHub-style heading anchors. HtmlSanitizer then cleans the result. The extra syntax (highlight, footnotes, and so on) is added in its own task.
 - **Toggle:** the editor stays loaded but hidden while the preview is shown, so its undo history and cursor survive switching back. The text is read from the editor only when the preview is opened. There is no per-keystroke traffic between JavaScript and C#.
 - **Sanitizing:** HtmlSanitizer keeps `<style>` blocks, but rewrites their CSS in a normalized form (for example, `green` becomes `rgba(0, 128, 0, 1)`) and drops properties it doesn't recognize. It also allows `class` and `id` attributes and `mailto:` links, and removes scripts, event handlers, `javascript:` URLs, and frames.
@@ -189,10 +190,56 @@ The default is a toggle between edit mode and preview mode. A setting offers a s
 
 | Command | Behavior |
 |---|---|
-| Ctrl + / (comment) | Applies to the selection if there is one, otherwise the current line. |
-| Alt + Up / Alt + Down (move block) | Applies to the selection if there is one, otherwise the current line. A partial selection moves every line it touches. |
+| Ctrl + / (comment) | Applies to the selection if there is one, otherwise the current line. See [Comment toggling](#comment-toggling). |
+| Click in the left margin | Selects the whole line, including its line break. Dragging selects line by line, and Shift + click extends the selection by whole lines. The margin is an empty CodeMirror gutter (`lineSelection.js`) that takes the place of the content's left padding. A line that wraps is selected in full. |
+| Drag selected text | Moves it; holding Ctrl when releasing copies it instead. A caret shows where it will land, and Esc cancels. A click inside the selection without dragging places the cursor there. Dropping onto the selection itself does nothing. The move is one undo step. CodeMirror relies on the browser's native drag and drop for this, which didn't work in the app's WebView2 host in testing: the drag never took over, and CodeMirror fell back to starting a new selection. `dragMove.js` therefore moves text with mouse events. The distance the pointer must move before a drag starts is `Editor:DragThresholdPixels` in the environment file (4, matching Windows' default). Near the editor's top or bottom edge, within `Editor:DragScrollMarginPixels` (24 by default), the editor scrolls, faster the further the pointer goes into the margin or past the editor. Dragging text in from other apps still uses native drag and drop. |
+| Alt + Up / Alt + Down (move block) | Applies to the selection if there is one, otherwise the current line. A partial selection moves every line it touches. CodeMirror's own `moveLineUp` and `moveLineDown` do exactly this. |
 | Edit > Sort | Sorts the selected lines, or the whole document if nothing is selected. List items keep their nested children. Undoable like any edit. |
 | Edit > Clear Formatting | Strips Markdown formatting from the selection. |
+
+### Keyboard shortcuts
+
+- **One registry.** `Shortcuts` in `Bugadillo.Core/Keyboard` lists every command shortcut: the command name, its scope, and its keys. The first key is the one shown in menus (for example, Redo is labeled Ctrl+Y and also bound to Ctrl+Shift+Z). The toolbar task will take menu labels from the same list.
+- **Scopes:**
+  - `Editor`: bound in CodeMirror's keymap, so they work while the editor has focus. The editor receives the list from C# when it's created and maps each command name to a handler in `keymap.js`.
+  - `Application`: work wherever focus is. `shortcuts.js` listens for key presses before any element sees them and calls `Shell.RunCommand`, which passes the command to `ApplicationCommands`. Zoom is the only one so far; tabs, saving, and the explorer will add more.
+  - `Native`: cut, copy, and paste, which the web view handles itself. They're in the registry only for their labels.
+- **Explicit keymap.** CodeMirror's `defaultKeymap` isn't used, because it binds keys the app will need: Alt+L, Alt+A, and Alt+U would block Alt + letter menu access, and Ctrl+I, Ctrl+[ and Ctrl+], Ctrl+Shift+K, and Ctrl+M are taken too. `keymap.js` instead lists the movement and editing keys the spec asks for (arrows, Ctrl + arrows, Home and End, Ctrl+Home and Ctrl+End, Page Up and Page Down, Backspace and Delete, Ctrl+Backspace and Ctrl+Delete, Enter, and Tab). Updating CodeMirror can't add bindings silently.
+- **Home** goes to the start of the line's text, then to the start of the line, as the spec requires. With word wrap, it goes to the start of the visual line first.
+- **Single-character keys and Shift.** For keys such as `+` or `/`, the character typed already reflects Shift (Shift + `=` types `+`), so Shift isn't compared for them, as in CodeMirror. Ctrl+Plus therefore works with or without Shift, and on the number pad. It's also bound to Ctrl+= so that it works without Shift.
+
+### Comment toggling
+
+Ctrl + / toggles an HTML comment. `HtmlComments.Toggle` in C# decides the edit, and the editor applies it as one undo step.
+
+1. The section is exactly the selected text. With no selection, it's the current line's text, without its indentation and trailing spaces.
+2. If the section is entirely inside one comment, only the section is uncommented:
+   - If the section covers all of the comment's text (with or without the `<!--` and `-->`), the comment is removed, along with one space inside each delimiter.
+   - If it covers part of the text, the comment is split. The text before and after the section stays commented, as `<!-- a --> b <!-- c -->`, and whitespace next to the section moves outside the comments. With no selection, this applies to the current line, so the line is taken out of a multi-line comment.
+   - With no selection on an empty line inside a comment, the whole comment is removed.
+3. Otherwise the section is wrapped as `<!-- text -->`. HTML comments can't nest, so a comment that straddles the section's edge is taken in whole, and the delimiters of comments inside are removed. The result is one comment.
+4. On an empty line, `<!--  -->` is inserted with the cursor in the middle.
+5. The selection, or the cursor, stays on the same text.
+
+`<!--` inside code or front matter isn't a comment. A comment with no `-->` runs to the end of the note, as in HTML. Commenting a footnote part is still a removal for [`footnotes.onDelete`](#atypical-markdown-syntax), so its partner is commented too.
+
+Known limitation: if the text being commented contains `-->` inside code, for example `` `-->` ``, that `-->` ends the comment early when rendered, because HTML ignores Markdown code inside a comment.
+
+### Find and replace
+
+Ctrl + F opens a find bar at the top of the editor; Ctrl + H opens it with the replace row showing. A button expands or collapses the replace row. The search engine, match highlighting, and the next, previous, replace, and replace-all commands come from `@codemirror/search`. Its default panel always shows the replace field, so `findPanel.js` provides its own panel through the package's `createPanel` option. Find in the preview isn't supported yet; project-wide find is its own task.
+
+- **Options:** match case (`Aa`), whole word (`ab`, underlined), regular expression (`.*`), and find in selection (`≡`) on the find row; preserve case (`AB`) on the replace row. The bar shows the match count: "3 of 12" when a match is selected, "12 matches" otherwise, or "No matches" or "Invalid pattern". Counting stops at `Editor:FindMatchCountLimit` in the environment file (10,000 by default) and shows "10000+" beyond it, so that a common word in a long note can't slow typing.
+- **Keys:** Enter and F3 go to the next match, Shift + Enter and Shift + F3 to the previous one, Enter in the replace field replaces the current match, and Esc closes the bar.
+- **Opening and refocusing:** Ctrl + F and Ctrl + H also refocus the bar when it's already open. Both focus the find field; Ctrl + H also expands the replace row. Text the user selected, on a single line, replaces the find text. A match that find or replace selected doesn't, so pressing Ctrl + F after finding keeps the query (`selectedBySearch` tracks this). A multi-line selection doesn't either, because it's more likely meant for find in selection. With the regular expression option on, the selected text is escaped.
+- **Find in selection:** turning the option on fixes the search area to the selection at that moment, or the cursor's line if nothing is selected. Unlike VS Code, turning it on or off never changes the editor's selection, so a large selection doesn't have to be made again. Selecting other text afterwards, including by finding matches, doesn't move the area; to change it, turn the option off, select, and turn it on again. The area has its own background color (`--search-area`), separate from the selection's. It follows edits, and text typed at its edges joins it. Closing the bar turns the option off. It's implemented in `searchArea.js` as a state field and a match filter on the query.
+- **Preserve case:** each replacement copies the matched text's case pattern: all capitals, all lowercase, or a capital first letter. Matches with any other pattern, such as `iPhone`, or with no letters, are replaced as typed. The rule is `PreservedCase` in C#, following the text operations rule. `replace.js` runs the package's replace command without applying it, sends the matched and replacement text to C#, and applies the adjusted result if the note hasn't changed meanwhile.
+- **Undo in the bar:** after Replace or Replace All, Ctrl + Z and Ctrl + Y in the bar undo and redo in the note. After typing in a field, they act on that field, as in any text box.
+- **Tab order:** the expand button, the find field, the replace field (when showing), the find options, previous and next, the replace row's buttons, and the close button last. The close button sits at the far right of the bar.
+
+### Zoom
+
+Ctrl + Plus, Ctrl + Minus, and Ctrl + 0 zoom the document pane's text (the editor and the preview), not the rest of the window. Steps and limits are in the environment file's `Zoom` section: 10% steps from 50% to 300% by default. Invalid values (a step that isn't positive, or a range that doesn't include 100%) are logged, and the defaults are used. The zoom level belongs to the window (`DocumentZoom` is a scoped service) and isn't saved yet. The project explorer will get its own scale, as the spec describes.
 
 ### Atypical Markdown syntax
 

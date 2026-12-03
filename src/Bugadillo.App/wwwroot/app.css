@@ -10,6 +10,9 @@
     --quote-border: #c4c8cf;
     --code-background: #f3f3f3;
     --highlight-background: #fff3a3;
+    --search-match: rgba(255, 214, 0, 0.35);
+    --search-match-current: rgba(255, 140, 0, 0.45);
+    --search-area: rgba(0, 150, 100, 0.12);
     --muted-text: #6b6b6b;
     --code-font: Consolas, 'Cascadia Mono', monospace;
     --editor-text: var(--text);

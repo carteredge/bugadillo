@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Bugadillo.Core.Configuration;
+using Bugadillo.Core.Display;
+using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Logging;
 using Bugadillo.Core.Markdown;
 
@@ -21,6 +23,10 @@ public static class MauiProgram
         builder.Services.AddSingleton<MarkdownRenderer>();
         var editorResult = SettingsReader.Read<EditorSettings>(configurationResult.Configuration, EditorSettings.SectionName);
         builder.Services.AddSingleton(editorResult.Settings);
+        var zoomResult = SettingsReader.Read<ZoomSettings>(configurationResult.Configuration, ZoomSettings.SectionName);
+        builder.Services.AddSingleton(zoomResult.Settings);
+        builder.Services.AddScoped<DocumentZoom>();
+        builder.Services.AddScoped<ApplicationCommands>();
 
 #if DEBUG
         builder.Services.AddBlazorWebViewDeveloperTools();
@@ -29,7 +35,7 @@ public static class MauiProgram
 
         var app = builder.Build();
         app.Services.GetRequiredService<UnhandledExceptionLogger>().Register();
-        LogStartupErrors(app.Services, configurationResult.Error, loggingResult.Error, editorResult.Error);
+        LogStartupErrors(app.Services, configurationResult.Error, loggingResult.Error, editorResult.Error, zoomResult.Error, zoomResult.Settings.ValidationError);
         return app;
     }
 

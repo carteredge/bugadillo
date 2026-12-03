@@ -1,10 +1,14 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, keymap } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { history } from "@codemirror/commands";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
 import { extraSyntaxHighlighting, markdownExtensions } from "./markdownSyntax.js";
 import { footnotes } from "./footnotes.js";
+import { editorKeymap, shortcutLabels } from "./keymap.js";
+import { findPanel } from "./findPanel.js";
+import { lineSelectionMargin } from "./lineSelection.js";
+import { dragMove } from "./dragMove.js";
 
 const theme = EditorView.theme({
     "&": {
@@ -17,7 +21,7 @@ const theme = EditorView.theme({
         lineHeight: "1.6",
     },
     ".cm-content": {
-        padding: "1rem 1.5rem",
+        padding: "1rem 1.5rem 1rem 0.25rem",
         caretColor: "var(--editor-caret)",
     },
     "&.cm-focused": {
@@ -38,7 +42,10 @@ export function createEditor(parent, text, dotnet, options) {
                 syntaxHighlighting(extraSyntaxHighlighting),
                 syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
                 footnotes(dotnet, options.footnoteCleanupDelay),
-                keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+                findPanel(shortcutLabels(options.shortcuts), dotnet, options.findMatchCountLimit),
+                lineSelectionMargin,
+                dragMove({ dragThreshold: options.dragThreshold, scrollMargin: options.dragScrollMargin }),
+                keymap.of(editorKeymap(options.shortcuts, dotnet)),
                 EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Note text" }),
                 theme,
             ],
@@ -48,6 +55,7 @@ export function createEditor(parent, text, dotnet, options) {
     return {
         getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
+        remeasure: () => view.requestMeasure(),
         destroy: () => view.destroy(),
     };
 }

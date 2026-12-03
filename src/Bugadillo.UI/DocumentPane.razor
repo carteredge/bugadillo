@@ -1,4 +1,7 @@
+@using System.Globalization
+@implements IDisposable
 @inject MarkdownRenderer Renderer
+@inject DocumentZoom Zoom
 
 <div class="document-pane">
     <div class="document-header">
@@ -6,7 +9,7 @@
             @(isPreview ? "Edit" : "Preview")
         </button>
     </div>
-    <div class="document-body">
+    <div class="document-body" style="--document-zoom: @Zoom.Scale.ToString(CultureInfo.InvariantCulture)">
         <MarkdownEditor @ref="editor" Class="@(isPreview ? "hidden" : null)" />
         @if (isPreview)
         {
@@ -19,7 +22,16 @@
     private MarkdownEditor? editor;
     private bool isPreview;
     private bool focusEditorAfterRender;
+    private bool remeasureEditorAfterRender;
     private string previewHtml = string.Empty;
+
+    protected override void OnInitialized() => Zoom.Changed += OnZoomChanged;
+
+    private void OnZoomChanged()
+    {
+        remeasureEditorAfterRender = true;
+        InvokeAsync(StateHasChanged);
+    }
 
     private async Task ToggleModeAsync()
     {
@@ -32,6 +44,7 @@
         {
             isPreview = false;
             focusEditorAfterRender = true;
+            remeasureEditorAfterRender = true;
             return;
         }
 
@@ -41,10 +54,23 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (focusEditorAfterRender && editor is not null)
+        if (editor is null)
+        {
+            return;
+        }
+
+        if (remeasureEditorAfterRender)
+        {
+            remeasureEditorAfterRender = false;
+            await editor.RemeasureAsync();
+        }
+
+        if (focusEditorAfterRender)
         {
             focusEditorAfterRender = false;
             await editor.FocusAsync();
         }
     }
+
+    public void Dispose() => Zoom.Changed -= OnZoomChanged;
 }

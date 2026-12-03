@@ -7,6 +7,14 @@
     "RetainedFileCount": 5
   },
   "Editor": {
-    "FootnoteCleanupDelayMilliseconds": 1000
+    "FootnoteCleanupDelayMilliseconds": 1000,
+    "FindMatchCountLimit": 10000,
+    "DragThresholdPixels": 4,
+    "DragScrollMarginPixels": 24
+  },
+  "Zoom": {
+    "MinimumPercent": 50,
+    "MaximumPercent": 300,
+    "StepPercent": 10
   }
 }

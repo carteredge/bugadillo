@@ -8,7 +8,7 @@ Review concept.md, plan.md, and retro.md. Complete the task. Once code is create
 - [x] Plan file structures.
 - [x] Create basic text editor.
 - [x] Add additional/atypical Markdown syntax.
-- [ ] Add text editor keyboard shortcuts.
+- [x] Add text editor keyboard shortcuts.
 - [ ] Add toolbars.
 - [ ] Add file handling (create/open/save functionality).
 - [ ] Add spellcheck.
@@ -34,4 +34,4 @@ Review concept.md, plan.md, and retro.md. Complete the task. Once code is create
 - [ ] Add bookmarks / dog-ears.
 - [ ] Add styling.
 - [ ] Add exports.
-- [ ] Add footnote styles (see plan.md).
+- [ ] Add footnote styles and paging (see plan.md).
