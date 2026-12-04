@@ -4,7 +4,7 @@ function lineEnd(view, block) {
     return Math.min(block.to + 1, view.state.doc.length);
 }
 
-function selectLines(view, anchorBlock, headBlock) {
+export function selectLines(view, anchorBlock, headBlock) {
     const forward = headBlock.from >= anchorBlock.from;
     view.dispatch({
         selection: {
@@ -17,7 +17,7 @@ function selectLines(view, anchorBlock, headBlock) {
 
 // Clicking selects the whole line, including its line break; dragging extends the selection line by line, and
 // Shift + click extends it from the current selection's anchor.
-function startLineSelection(view, block, event) {
+export function startLineSelection(view, block, event) {
     if (event.button !== 0) {
         return false;
     }

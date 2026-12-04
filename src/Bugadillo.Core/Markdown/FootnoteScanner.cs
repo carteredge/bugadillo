@@ -73,12 +73,19 @@ public static partial class FootnoteScanner
         return followedByColon && prefix.Length <= 3 && prefix.All(character => character == ' ');
     }
 
-    // Footnote syntax inside code, HTML comments, or front matter is ordinary text, not a footnote.
+    // Footnote syntax inside code, HTML blocks, HTML tags, HTML comments, or front matter is ordinary text, not a footnote.
     private static List<TextRange> IgnoredRanges(string text, bool includeComments) =>
-        LiteralRegions.ParseStructure(text).Descendants()
-            .Where(node => LiteralRegions.IsCodeOrFrontMatter(node) || (!includeComments && IsComment(node)))
-            .Select(LiteralRegions.RangeOf)
+        LiteralRegions.Structure(text)
+            .Where(entry => LiteralRegions.IsCodeOrFrontMatter(entry.Node) || IsRawHtml(entry.Node) || (!includeComments && IsComment(entry.Node)))
+            .Select(entry => entry.Range)
             .ToList();
+
+    private static bool IsRawHtml(MarkdownObject node) => node switch
+    {
+        HtmlBlock block => block.Type != HtmlBlockType.Comment,
+        HtmlInline inline => !inline.Tag.StartsWith(CommentStart, StringComparison.Ordinal),
+        _ => false,
+    };
 
     private static bool IsComment(MarkdownObject node) => node switch
     {

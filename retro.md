@@ -2,6 +2,28 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Before task 9: JavaScript tests and coverage
+
+**Done:**
+- Added Vitest 5.1.2, @vitest/coverage-v8 5.1.2, and jsdom 31.0.1, with the engineer's approval. There are now 144 JavaScript tests covering every editor module: 100% of lines and 99.6% of branches. The coverage run fails below 85%.
+- Added the `markdown` attribute for Markdown inside HTML blocks, as the engineer specified. Otherwise, footnote syntax in raw HTML blocks and tags is plain text, matching the preview.
+- 291 .NET tests pass, with 99.8% line and 99.1% branch coverage.
+
+**Bugs found by the new tests:**
+- A footnote reference inside a raw HTML block made the internal marker `[^1-2]` show up in the preview.
+- Footnote syntax in an unclosed code fence was treated as real footnotes, and clean-up could delete one. Markdig's position data for an unclosed fence covers only its opening line.
+- Footnote syntax inside an HTML tag's attribute was treated as a real footnote.
+- In the find bar, Ctrl + Z after typing in a field did nothing, because the undo binding prevented the browser's default even when it didn't run.
+- Two renderer tests checked for a garbled form of the invisible marker character, so they could never fail. The marker is now written as `​` in source.
+
+**Went wrong:**
+- I told the engineer during the task 7 follow-ups that the untested lines in `ReusedFootnoteLabels` (76–79 and 82) were unreachable. Then I treated their review as still pending, although they had already done it. While writing these tests, I found inputs that reached those lines after all (the bugs above). With those bugs fixed, no input I've found reaches them, so they are defensive again.
+- Node 24.14 is below what jsdom supports. The engineer will upgrade Node; the README now asks for 24.15.
+
+**To change:**
+- Close out a review item once the engineer has answered it, instead of carrying it forward as pending.
+- Invisible characters in source should be written as escapes.
+
 ## Task 8 follow-ups (from the engineer's manual testing)
 
 **Done:**

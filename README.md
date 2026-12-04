@@ -30,7 +30,7 @@ Prerequisites, on Windows 10 (1809) or later:
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - The MAUI Windows workload. Install it from a terminal running as administrator: `dotnet workload install maui-windows`
 - WebView2 Runtime. It is included with Windows 11; on Windows 10, install the [Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
-- [Node.js](https://nodejs.org/) 24 or later, with npm. The build uses it to bundle the editor's JavaScript (see [The editor bundle](#the-editor-bundle)).
+- [Node.js](https://nodejs.org/) 24.15 or later, with npm. The build uses it to bundle the editor's JavaScript (see [The editor bundle](#the-editor-bundle)). The JavaScript tests need 24.15 because jsdom does.
 
 Build and run:
 
@@ -91,6 +91,19 @@ dotnet test Bugadillo.slnx --collect:"XPlat Code Coverage"
 
 This writes a Cobertura report (`coverage.cobertura.xml`) under each test project's `TestResults` folder. The settings in `coverage.runsettings` (used automatically by the test project) leave compiler-generated code, such as generated regular expressions, out of the figures. The target is 85% line coverage of non-UI code (`Bugadillo.Core`).
 
+### Editor JavaScript tests
+
+The editor's JavaScript has its own tests, run with [Vitest](https://vitest.dev/) in a simulated browser ([jsdom](https://github.com/jsdom/jsdom)). From `src/Bugadillo.UI/Editor/`:
+
+```
+npm test
+npm run coverage
+```
+
+The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. `dotnet test` doesn't run these tests, so run both before submitting a change to the editor.
+
+Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test/helpers.js` creates editors and a stand-in for the C# object (`fakeDotnet`) whose methods return canned results. jsdom has no layout engine: CodeMirror can't turn screen coordinates into text positions there, so tests that need pointer positions stub the view's `posAtCoords`, `coordsAtPos`, or `lineBlockAtHeight`. Visual behavior, such as how the find bar looks, still needs a manual check in the app.
+
 ## File Structure
 
 ```
@@ -109,10 +122,12 @@ This writes a Cobertura report (`coverage.cobertura.xml`) under each test projec
 │   │   └── Search/                 Find and replace rules, such as preserving case
 │   ├── Bugadillo.UI/               Razor components shared by every host
 │   │   ├── Editor/                 CodeMirror editor source and npm packages (bundled at build time)
-│   │   │   └── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js,
-│   │   │                           keymap.js (editor keys), comments.js (Ctrl + /), findPanel.js (find and replace bar),
-│   │   │                           searchArea.js (find in selection), replace.js (replace with preserve case),
-│   │   │                           lineSelection.js (selecting lines from the left margin), dragMove.js (moving dragged text)
+│   │   │   ├── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js,
+│   │   │   │                       keymap.js (editor keys), comments.js (Ctrl + /), findPanel.js (find and replace bar),
+│   │   │   │                       searchArea.js (find in selection), replace.js (replace with preserve case),
+│   │   │   │                       lineSelection.js (selecting lines from the left margin), dragMove.js (moving dragged text)
+│   │   │   ├── test/               Vitest tests for the editor's JavaScript, one file per module
+│   │   │   └── vitest.config.js    Test settings: jsdom, coverage thresholds
 │   │   ├── Shell.razor             Root component: the main window layout and application shortcuts
 │   │   ├── DocumentPane.razor      A document with its header, edit/preview toggle, and zoom
 │   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor

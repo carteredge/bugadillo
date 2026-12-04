@@ -484,3 +484,6 @@ $RECYCLE.BIN/
 # Bugadillo: generated editor bundle (built from src/Bugadillo.UI/Editor)
 src/Bugadillo.UI/wwwroot/editor.js
 
+
+# Editor JavaScript test coverage reports
+src/Bugadillo.UI/Editor/coverage/

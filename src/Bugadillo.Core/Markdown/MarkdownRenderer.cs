@@ -26,7 +26,8 @@ public sealed class MarkdownRenderer
 
     public string RenderHtml(string markdown)
     {
-        var prepared = ReusedFootnoteLabels.Prepare(markdown);
+        var expanded = LiteralRegions.ExpandMarkdownInHtml(markdown);
+        var prepared = ReusedFootnoteLabels.Prepare(expanded.Text);
         var document = Markdig.Markdown.Parse(prepared.Text, pipeline);
         prepared.LinkExtraDefinitions(document);
         return sanitizer.Sanitize(document.ToHtml(pipeline));

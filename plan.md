@@ -8,7 +8,7 @@ For each task in [tasks.md](tasks.md):
 
 1. Review [concept.md](concept.md), this file, and [retro.md](retro.md).
 2. Complete the task.
-3. Add unit test coverage for any new code. The target is 85% for non-UI code.
+3. Add unit test coverage for any new code. The target is 85% for non-UI code, and for the editor's JavaScript (`npm run coverage` in `src/Bugadillo.UI/Editor/`, which enforces it).
 4. Update [README.md](README.md), [docs/design.md](docs/design.md), and [retro.md](retro.md) as needed.
 5. Check the task off in [tasks.md](tasks.md).
 

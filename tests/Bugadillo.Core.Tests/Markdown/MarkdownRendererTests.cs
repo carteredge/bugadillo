@@ -147,7 +147,7 @@ public sealed class MarkdownRendererTests
         Assert.Equal(3, CountOf(html, "<li id=\"fn:"));
         Assert.Equal(1, CountOf(html, "class=\"footnote-ref\""));
         Assert.Equal(3, CountOf(html, "href=\"#fnref:1\""));
-        Assert.DoesNotContain("â€‹", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200B", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -165,7 +165,36 @@ public sealed class MarkdownRendererTests
         var html = renderer.RenderHtml("A[^1]\n\n[^1]: first\n- item\n[^1]: lazy continuation");
 
         Assert.DoesNotContain("[^1-2]", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("â€‹", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200B", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RenderHtml_ReusedLabelInRawHtmlBlock_LeavesNoMarker()
+    {
+        var html = renderer.RenderHtml("<div>\n[^1]\n</div>\n\n[^1]: one\n\n[^1]: two\n");
+
+        Assert.DoesNotContain("[^1-2]", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200B", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RenderHtml_MarkdownAttribute_RendersTheContentAsMarkdown()
+    {
+        var html = renderer.RenderHtml("<div class=\"aside\" markdown>\n*Note*[^1]\n</div>\n\n[^1]: one");
+
+        Assert.Contains("<div class=\"aside\">", html);
+        Assert.Contains("<em>Note</em>", html);
+        Assert.Contains("class=\"footnote-ref\"", html);
+        Assert.DoesNotContain("markdown", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RenderHtml_HtmlBlockWithoutMarkdownAttribute_KeepsItsContentRaw()
+    {
+        var html = renderer.RenderHtml("<div>\n*Note*\n</div>");
+
+        Assert.Contains("*Note*", html);
+        Assert.DoesNotContain("<em>", html);
     }
 
     [Fact]

@@ -6,7 +6,14 @@ const footnoteEvent = "input.footnote";
 const completeFootnote = /\[\^[^\]\s]+\]/g;
 const htmlComment = /<!--[\s\S]*?-->/g;
 const definitionStart = /^ {0,3}\[\^[^\]\s]+\]:/;
-const literalTextNodes = new Set(["FencedCode", "CodeBlock", "InlineCode", "CodeText", "HTMLBlock", "CommentBlock", "Comment"]);
+const literalTextNodes = new Set(["FencedCode", "CodeBlock", "InlineCode", "CodeText", "HTMLBlock", "HTMLTag", "CommentBlock", "Comment"]);
+
+// Mirrors MarkdownInHtml in C#: an HTML block whose opening tag has a `markdown` attribute holds Markdown.
+const markdownBlockStart = /^ {0,3}<(?!(?:pre|script|style|textarea)\b)[A-Za-z][A-Za-z0-9-]*(?:\s+[^\s"'=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*?\s+markdown(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?(?=[\s>])/i;
+
+function holdsMarkdown(state, node) {
+    return node.name === "HTMLBlock" && markdownBlockStart.test(state.doc.lineAt(node.from).text);
+}
 
 // The footnotes in reading order. A change to it (adding, removing, or moving a footnote) triggers clean-up.
 // Commented-out footnotes don't count, so commenting one out is handled like deleting it.
@@ -14,9 +21,9 @@ function footnoteSequence(text) {
     return (text.replace(htmlComment, "").match(completeFootnote) ?? []).join("");
 }
 
-function isInLiteralText(state, position) {
+export function isInLiteralText(state, position) {
     for (let node = syntaxTree(state).resolveInner(position, -1); node; node = node.parent) {
-        if (literalTextNodes.has(node.name)) {
+        if (literalTextNodes.has(node.name) && !holdsMarkdown(state, node)) {
             return true;
         }
     }

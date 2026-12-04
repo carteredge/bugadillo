@@ -7,10 +7,6 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 const setDropPosition = StateEffect.define();
 
 class DropCaret extends WidgetType {
-    eq() {
-        return true;
-    }
-
     toDOM() {
         const caret = document.createElement("span");
         caret.className = "bd-drop-caret";
@@ -40,7 +36,7 @@ function positionAt(view, event) {
 }
 
 // Positions at the selection's edges count only if the pointer is over the selected text itself.
-function pressedInSelection(view, event) {
+export function pressedInSelection(view, event) {
     const { main } = view.state.selection;
     if (main.empty || event.button !== 0 || event.detail !== 1 || event.shiftKey || event.altKey || event.ctrlKey) {
         return false;
@@ -62,7 +58,7 @@ function pressedInSelection(view, event) {
     return true;
 }
 
-function dropText(view, range, position, copy) {
+export function dropText(view, range, position, copy) {
     if (!copy && position >= range.from && position <= range.to) {
         view.dispatch({ effects: setDropPosition.of(null) });
         return;
@@ -81,7 +77,7 @@ function dropText(view, range, position, copy) {
 }
 
 // How far the pointer is past the edge margin: negative above the top, positive below the bottom, zero between.
-function edgeDepth(view, event, scrollMargin) {
+export function edgeDepth(view, event, scrollMargin) {
     const { top, bottom } = view.scrollDOM.getBoundingClientRect();
     if (event.clientY < top + scrollMargin) {
         return event.clientY - (top + scrollMargin);
@@ -111,7 +107,7 @@ function startEdgeScrolling(view, scrollMargin, latestEvent) {
     return () => cancelAnimationFrame(frame);
 }
 
-function trackDrag(view, pressEvent, { dragThreshold, scrollMargin }) {
+export function trackDrag(view, pressEvent, { dragThreshold, scrollMargin }) {
     const range = view.state.selection.main;
     let dragging = false;
     let lastEvent = pressEvent;

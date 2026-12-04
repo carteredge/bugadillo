@@ -48,9 +48,27 @@ public sealed class FootnoteScannerTests
     [InlineData("A <!--[^1]--> comment.")]
     [InlineData("<!-- [^1]: Commented definition.\n    with a second line -->")]
     [InlineData("---\nnote: \"[^1]\"\n---\nBody")]
-    public void Scan_IgnoresCodeCommentsAndFrontMatter(string text)
+    [InlineData("```\n[^1]: Unclosed fence.")]
+    [InlineData("Text\n\n```\n\n[^1]")]
+    [InlineData("<div>\n[^1]\n</div>")]
+    [InlineData("See <a title=\"[^1]\">this</a>.")]
+    [InlineData("<note>\n[^1]: Raw HTML.\n</note>")]
+    [InlineData("<div markdown>\n`[^1]`\n</div>")]
+    public void Scan_IgnoresCodeCommentsHtmlBlocksAndFrontMatter(string text)
     {
         Assert.Empty(FootnoteScanner.Scan(text));
+    }
+
+    [Theory]
+    [InlineData("<div markdown>\nText[^1]\n</div>")]
+    [InlineData("<div markdown>Text[^1]</div>")]
+    [InlineData("<div>\n\nText[^1]\n\n</div>")]
+    [InlineData("<span>Text[^1]</span>")]
+    public void Scan_MarkdownInsideHtml_FindsFootnotesAtTheirOriginalPositions(string text)
+    {
+        var token = Assert.Single(FootnoteScanner.Scan(text));
+
+        Assert.Equal(text.IndexOf("[^1]") + 2, token.LabelStart);
     }
 
     [Fact]

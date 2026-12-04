@@ -37,14 +37,18 @@ const navigationKeymap = [
 const searchScope = "editor search-panel";
 
 // In the find bar, undo and redo act on the document after a replace, and on the focused field after typing in it.
+// The find bar binding must not prevent the default, or the field's own undo would be blocked too.
 function documentHistory(command) {
-    return view => (view.hasFocus || findBarEditedDocument(view)) && command(view);
+    return [
+        { run: command },
+        { run: view => findBarEditedDocument(view) && command(view), scope: "search-panel", preventDefault: false },
+    ];
 }
 
 function commandHandlers(dotnet) {
     return {
-        undo: { run: documentHistory(undo), scope: searchScope },
-        redo: { run: documentHistory(redo), scope: searchScope },
+        undo: documentHistory(undo),
+        redo: documentHistory(redo),
         selectAll: { run: selectAll },
         toggleComment: { run: toggleComment(dotnet) },
         moveLinesUp: { run: moveLineUp },
@@ -66,7 +70,7 @@ function commandKeymap(shortcuts, dotnet) {
             return [];
         }
 
-        return shortcut.keys.map(key => ({ key, ...handler, preventDefault: true }));
+        return [handler].flat().flatMap(binding => shortcut.keys.map(key => ({ preventDefault: true, ...binding, key })));
     });
 }
 

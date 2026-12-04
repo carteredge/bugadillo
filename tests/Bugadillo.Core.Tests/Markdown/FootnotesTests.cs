@@ -116,6 +116,21 @@ public sealed class FootnotesTests
     }
 
     [Fact]
+    public void CleanUp_ReferenceDeletedWhileItsDefinitionBecameCode_LeavesTheCode()
+    {
+        const string before = "A[^1]\n\n[^1]: one";
+        const string after = "```\n\n[^1]: one";
+
+        Assert.Equal(after, CleanUp(after, before, FootnoteDeletionBehavior.Delete));
+    }
+
+    [Theory]
+    [InlineData("[^1]: one", "A[^1]\n\n[^1]: one")]
+    [InlineData("A[^1]", "A[^1]\n\n[^1]: one")]
+    public void CleanUp_MissingPartAdded_PairsWithTheExistingPart(string before, string after) =>
+        Assert.Equal(after, CleanUp(after, before, FootnoteDeletionBehavior.Delete));
+
+    [Fact]
     public void CleanUp_NothingChanged_ReturnsNull()
     {
         const string text = "A[^1] B[^2]\n\n[^1]: a\n[^2]: b";

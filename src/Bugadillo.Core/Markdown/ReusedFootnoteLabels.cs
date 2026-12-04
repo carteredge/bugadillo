@@ -12,7 +12,7 @@ namespace Bugadillo.Core.Markdown;
 // numbers it; after parsing, the marker is removed and the definition's back link points at that reference.
 public sealed class ReusedFootnoteLabels
 {
-    private const string MarkerSeparator = "​";
+    private const string MarkerSeparator = "\u200B";
 
     private readonly Dictionary<string, string> extraDefinitionTargets;
 
