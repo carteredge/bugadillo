@@ -12,7 +12,7 @@ The full product specification is [concept.md](concept.md).
 
 ## Status
 
-Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed, with the editor's keyboard shortcuts, find and replace, and zoom. It can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
+Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Most File items are placeholders: it can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
 
 ## Tech Stack
 
@@ -89,7 +89,12 @@ With coverage:
 dotnet test Bugadillo.slnx --collect:"XPlat Code Coverage"
 ```
 
-This writes a Cobertura report (`coverage.cobertura.xml`) under each test project's `TestResults` folder. The settings in `coverage.runsettings` (used automatically by the test project) leave compiler-generated code, such as generated regular expressions, out of the figures. The target is 85% line coverage of non-UI code (`Bugadillo.Core`).
+This writes a Cobertura report (`coverage.cobertura.xml`) under each test project's `TestResults` folder. The settings in `coverage.runsettings` (used automatically by the test projects) leave compiler-generated code, such as generated regular expressions, out of the figures. The target is 85% line coverage of both the non-UI code (`Bugadillo.Core`) and the Razor components (`Bugadillo.UI`).
+
+There are two .NET test projects:
+
+- `tests/Bugadillo.Core.Tests`: xUnit tests for the logic in `Bugadillo.Core`.
+- `tests/Bugadillo.UI.Tests`: [bUnit](https://bunit.dev/) tests for the Razor components. They render a component, click and type into it, and check the markup and the commands it sends. JavaScript runs in bUnit's loose mode: calls nobody set up return defaults, and calls that return JavaScript objects return stand-ins. `UiTestContext` registers the services the components need, with fakes for the clipboard and for exiting the app. The coverage report for this project also lists `Bugadillo.Core` classes the components happen to call; those numbers aren't meaningful, so read the Core figures from the Core test project and only the `Bugadillo.UI` figures from this one.
 
 ### Editor JavaScript tests
 
@@ -100,7 +105,7 @@ npm test
 npm run coverage
 ```
 
-The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. `dotnet test` doesn't run these tests, so run both before submitting a change to the editor.
+The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. It covers the editor's modules and the hand-written scripts in `src/Bugadillo.UI/wwwroot/` (menus, focus, shortcuts, and file-drop handling), but not the generated `editor.js`. `dotnet test` doesn't run these tests, so run both before submitting a change to the UI.
 
 Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test/helpers.js` creates editors and a stand-in for the C# object (`fakeDotnet`) whose methods return canned results. jsdom has no layout engine: CodeMirror can't turn screen coordinates into text positions there, so tests that need pointer positions stub the view's `posAtCoords`, `coordsAtPos`, or `lineBlockAtHeight`. Visual behavior, such as how the find bar looks, still needs a manual check in the app.
 
@@ -115,31 +120,46 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 ├── src/
 │   ├── Bugadillo.Core/             Application logic. Plain .NET with no UI or MAUI references.
 │   │   ├── Configuration/          Loading environment files and binding settings
-│   │   ├── Display/                Document zoom
+│   │   ├── Dialogs/                The dialog service and the dialogs editing commands ask
+│   │   ├── Display/                Document zoom and which parts of the window are shown
+│   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting)
 │   │   ├── Keyboard/               The shortcut registry and application commands
 │   │   ├── Logging/                File logging and unhandled-exception logging
-│   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, footnote editing, and comment toggling
+│   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and the text
+│   │   │                           operations: footnotes, comments, sort, clear formatting, quotes, and tables
+│   │   ├── Menus/                  Menu and toolbar definitions, keyboard navigation, and command availability
 │   │   └── Search/                 Find and replace rules, such as preserving case
 │   ├── Bugadillo.UI/               Razor components shared by every host
 │   │   ├── Editor/                 CodeMirror editor source and npm packages (bundled at build time)
-│   │   │   ├── src/                editor.js (setup), markdownSyntax.js (extra syntax highlighting), footnotes.js,
-│   │   │   │                       keymap.js (editor keys), comments.js (Ctrl + /), findPanel.js (find and replace bar),
-│   │   │   │                       searchArea.js (find in selection), replace.js (replace with preserve case),
-│   │   │   │                       lineSelection.js (selecting lines from the left margin), dragMove.js (moving dragged text)
-│   │   │   ├── test/               Vitest tests for the editor's JavaScript, one file per module
+│   │   │   ├── src/                editor.js (setup), commands.js (every editor command by name), keymap.js (editor keys),
+│   │   │   │                       textCommands.js (edits C# computes), clipboard.js (menu cut, copy, paste),
+│   │   │   │                       wordWrap.js, markdownSyntax.js (extra syntax highlighting), footnotes.js,
+│   │   │   │                       findPanel.js (find and replace bar), searchArea.js (find in selection),
+│   │   │   │                       replace.js (replace with preserve case), lineSelection.js (selecting lines from the
+│   │   │   │                       left margin), dragMove.js (moving dragged text), contextMenu.js (right-click
+│   │   │   │                       menu)
+│   │   │   ├── test/               Vitest tests for the editor's JavaScript and the scripts in wwwroot
 │   │   │   └── vitest.config.js    Test settings: jsdom, coverage thresholds
-│   │   ├── Shell.razor             Root component: the main window layout and application shortcuts
-│   │   ├── DocumentPane.razor      A document with its header, edit/preview toggle, and zoom
-│   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor
-│   │   └── wwwroot/                Static assets served to the web view: the generated editor.js, and shortcuts.js
-│   │                               (application shortcuts, not bundled)
+│   │   ├── Shell.razor             Root component: the window layout, command routing, and application shortcuts
+│   │   ├── AppMenuBar.razor        The menu bar, with MenuList.razor (one open menu) and MenuLabel.razor (access keys)
+│   │   ├── ContextMenu.razor       A right-click menu, drawn with MenuList.razor
+│   │   ├── ToolbarButtons.razor    The toolbar's center buttons, with TablePicker.razor (table size grid)
+│   │   ├── DialogHost.razor        Shows the dialog requested through DialogService
+│   │   ├── DocumentPane.razor      A document with its edit/preview modes and zoom
+│   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor and the C# methods its JavaScript calls
+│   │   ├── Icon.razor              An icon from wwwroot/icons, drawn in the text color
+│   │   └── wwwroot/                Static assets served to the web view: the generated editor.js; shortcuts.js,
+│   │                               menus.js, focus.js, and layout.js (not bundled); and icons/ (Lucide icons and
+│   │                               their license)
 │   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
 │       ├── Environment/            Environment settings files
+│       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting)
 │       ├── Platforms/Windows/      Windows entry point and WebView2 settings
 │       ├── Resources/              App icon and splash screen
 │       └── wwwroot/                Host page (index.html) and global CSS, including the color variables
 ├── tests/
-│   └── Bugadillo.Core.Tests/       xUnit tests for Bugadillo.Core
+│   ├── Bugadillo.Core.Tests/       xUnit tests for Bugadillo.Core
+│   └── Bugadillo.UI.Tests/         bUnit tests for the Razor components
 ├── docs/
 │   ├── design.md                   Design and architecture decisions
 │   └── file-structure.md           Files in a notes project and in user application data
@@ -156,8 +176,11 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 - **Logic** goes in `Bugadillo.Core`, in a folder named for its area, such as `Configuration/` or `Logging/`. Tests go in `tests/Bugadillo.Core.Tests`, in a folder with the same name.
 - **UI components** go in `Bugadillo.UI` as `.razor` files, with styles in a matching `.razor.css` file. Scoped styles are bundled into the app automatically. Use the color variables from `Bugadillo.App/wwwroot/app.css` (`var(--text)`, `var(--border)`, and so on) rather than literal colors, so the planned dark theme only needs to redefine the variables.
 - **Editor features** (CodeMirror extensions and commands) go in `Bugadillo.UI/Editor/src/`. Keep text-processing logic in C# in `Bugadillo.Core` where possible, and call it from the editor, so it can be unit tested.
-- **Keyboard shortcuts**: add the command name to `Commands` and its keys to `Shortcuts.All` in `Bugadillo.Core/Keyboard/Shortcuts.cs`, with a scope. For an `Editor` shortcut, add a handler with the same name to `commandHandlers` in `Editor/src/keymap.js`. For an `Application` shortcut, handle it in `ApplicationCommands`. A test checks that no key is bound twice. See [docs/design.md](docs/design.md#keyboard-shortcuts).
-- **Platform services** (file access, clipboard, dialogs): define the interface in `Bugadillo.Core`, then implement it in `Bugadillo.App/Platforms/<Platform>/`. Register it in `MauiProgram.cs`.
+- **Commands**: add the name to `Commands` in `Bugadillo.Core/Keyboard/Shortcuts.cs`. An editor command also needs a function with the same name in `editorCommands` in `Editor/src/commands.js`; a window command is handled in `ApplicationCommands`. If it should be disabled in some states, add that to `CommandAvailability`.
+- **Keyboard shortcuts**: add the command's keys to `Shortcuts.All`, with a scope (`Editor` or `Application`). A test checks that no key is bound twice. See [docs/design.md](docs/design.md#keyboard-shortcuts).
+- **Menu items and toolbar buttons**: add them to `MenuBar.Menus`, `ContextMenus`, or `Toolbar.Buttons` in `Bugadillo.Core/Menus/`. Mark the access key with `&` before its letter; tests check that every item has one and that none repeats within a menu. An item without a command is shown disabled as a placeholder. Shortcut labels come from the shortcut registry automatically. Toolbar icons are SVG files in `Bugadillo.UI/wwwroot/icons/`; to add one, copy it from the same [Lucide](https://lucide.dev/) release (see `icons/LICENSE.txt`) or draw it in the same style (24 × 24, 2-pixel strokes).
+- **Dialogs**: describe the dialog as a `DialogRequest` (in `Bugadillo.Core/Dialogs/`, next to `EditingDialogs`) and `await DialogService.ShowAsync(...)`. The window's `DialogHost` shows it; a null answer means it was cancelled.
+- **Host services** (file access, clipboard): define the interface in `Bugadillo.Core/Hosting/`, then implement it in `Bugadillo.App/Hosting/` if MAUI's cross-platform APIs cover it, or in `Bugadillo.App/Platforms/<Platform>/` if it needs platform code. Register it in `MauiProgram.cs`, and add a fake to `UiTestContext` for component tests.
 - **Tunable constants**: create a settings class in `Bugadillo.Core` with a `SectionName` constant and default values. Add its section to `environment.json`, then read it in `MauiProgram.cs` with `SettingsReader.Read<T>`.
 
 ## Project Settings Reference
@@ -190,6 +213,17 @@ To bring back a commented definition:
 The new reference gets the commented definition's old number when it's back in its original position. If the numbers don't match, change the reference's number to match the definition.
 
 When a label is reused, only the reference or definition that was actually removed counts. Its own partner is affected, and other footnotes with the same label aren't. See [design.md](docs/design.md#atypical-markdown-syntax) for how reused labels pair up.
+
+### `clearFormatting.tableCellSeparator`
+
+How Edit > Clear Formatting separates a table's cells when it turns the table into plain lines (one line per row).
+
+| Value | Effect |
+|---|---|
+| `space` (default) | Cells are separated by one space, as the text reads in the preview. |
+| `tab` | Cells are separated by a tab, so pasting the lines into a spreadsheet keeps the columns. |
+
+Until project settings exist (file handling task), the editor uses the default.
 
 ### `exports.restartFootnoteNumbering`
 

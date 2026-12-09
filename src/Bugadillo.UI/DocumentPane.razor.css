@@ -4,27 +4,6 @@
     height: 100%;
 }
 
-.document-header {
-    display: flex;
-    justify-content: flex-end;
-    padding: 0.25rem 0.5rem;
-    border-bottom: 1px solid var(--border);
-}
-
-.mode-toggle {
-    font: inherit;
-    color: var(--text);
-    background: var(--control-background);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0.15rem 0.75rem;
-    cursor: pointer;
-}
-
-.mode-toggle:hover {
-    background: var(--control-hover);
-}
-
 .document-body {
     flex: 1;
     min-height: 0;
@@ -35,6 +14,7 @@
 .preview {
     padding: 1rem 1.5rem;
     line-height: 1.6;
+    outline: none;
 }
 
 .preview ::deep table {

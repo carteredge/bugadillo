@@ -1,0 +1,47 @@
+.table-picker-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 99;
+}
+
+.table-picker {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    z-index: 100;
+    transform: translateX(-50%);
+    padding: 0.5rem;
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    box-shadow: 0 4px 12px var(--popup-shadow);
+    outline: none;
+}
+
+.table-picker-grid {
+    display: grid;
+    gap: 2px;
+}
+
+.table-picker-cell {
+    height: 1.1rem;
+    border: 1px solid var(--border);
+    background: var(--background);
+}
+
+.table-picker-cell.selected {
+    background: var(--selection-accent);
+    border-color: var(--selection-accent-border);
+}
+
+.table-picker-label {
+    margin-top: 0.4rem;
+    text-align: center;
+}
+
+.table-picker-hint {
+    font-size: 0.8em;
+    color: var(--muted-text);
+    text-align: center;
+}

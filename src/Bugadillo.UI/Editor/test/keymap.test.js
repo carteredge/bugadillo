@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { history } from "@codemirror/commands";
 import { editorKeymap, shortcutLabels } from "../src/keymap.js";
+import { editorCommands } from "../src/commands.js";
 import { findPanel, openFind } from "../src/findPanel.js";
 import { createView, fakeDotnet, shortcuts } from "./helpers.js";
 
@@ -16,7 +17,7 @@ describe("shortcutLabels", () => {
 
 describe("editorKeymap", () => {
     it("binds every key of every command and prevents the browser's default", () => {
-        const keymap = editorKeymap(shortcuts, fakeDotnet());
+        const keymap = editorKeymap(shortcuts, editorCommands(fakeDotnet()));
 
         for (const key of ["Ctrl-y", "Ctrl-Shift-z", "Ctrl-/", "F3"]) {
             expect(binding(keymap, key)).toMatchObject({ preventDefault: true });
@@ -24,7 +25,7 @@ describe("editorKeymap", () => {
     });
 
     it("lets find commands run from the find bar too", () => {
-        const keymap = editorKeymap(shortcuts, fakeDotnet());
+        const keymap = editorKeymap(shortcuts, editorCommands(fakeDotnet()));
 
         expect(binding(keymap, "Ctrl-f").scope).toBe("editor search-panel");
         expect(binding(keymap, "Escape").scope).toBe("editor search-panel");
@@ -32,13 +33,13 @@ describe("editorKeymap", () => {
     });
 
     it("includes the movement and editing keys", () => {
-        const keys = editorKeymap(shortcuts, fakeDotnet()).map(entry => entry.key);
+        const keys = editorKeymap(shortcuts, editorCommands(fakeDotnet())).map(entry => entry.key);
 
         expect(keys).toEqual(expect.arrayContaining(["ArrowLeft", "Ctrl-Home", "Enter", "Tab", "Ctrl-Backspace"]));
     });
 
     it("leaves out keys CodeMirror's default keymap would have taken", () => {
-        const keys = editorKeymap(shortcuts, fakeDotnet()).map(entry => entry.key);
+        const keys = editorKeymap(shortcuts, editorCommands(fakeDotnet())).map(entry => entry.key);
 
         expect(keys).not.toEqual(expect.arrayContaining(["Alt-l"]));
         expect(keys).not.toContain("Mod-i");
@@ -47,7 +48,7 @@ describe("editorKeymap", () => {
     it("reports and skips a command with no handler", () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-        const keymap = editorKeymap([{ command: "unknown", keys: ["Ctrl-q"], label: "Ctrl+Q" }], fakeDotnet());
+        const keymap = editorKeymap([{ command: "unknown", keys: ["Ctrl-q"], label: "Ctrl+Q" }], editorCommands(fakeDotnet()));
 
         expect(binding(keymap, "Ctrl-q")).toBeUndefined();
         expect(error).toHaveBeenCalledWith(expect.stringContaining("unknown"));
@@ -56,7 +57,7 @@ describe("editorKeymap", () => {
 
 describe("undo and redo", () => {
     function setUp() {
-        const keymap = editorKeymap(shortcuts, fakeDotnet());
+        const keymap = editorKeymap(shortcuts, editorCommands(fakeDotnet()));
         const view = createView("text", [history(), findPanel({}, fakeDotnet(), 1000)]);
         view.dispatch({ changes: { from: 4, insert: " more" } });
         const inEditor = key => keymap.find(entry => entry.key === key && entry.scope === undefined);

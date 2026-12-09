@@ -1,0 +1,100 @@
+<ul class="menu-popup @(Depth > 1 ? "submenu" : null)" role="menu" tabindex="-1" data-menu-list="@PathPrefix">
+    @for (var index = 0; index < Items.Count; index++)
+    {
+        var itemIndex = index;
+        var item = Items[itemIndex];
+        if (item.Kind == MenuItemKind.Separator)
+        {
+            <li role="separator" class="menu-separator"></li>
+            continue;
+        }
+
+        var path = $"{PathPrefix}-{itemIndex}";
+        var enabled = IsEnabled(item);
+        var isChecked = CheckedState(item);
+        var isSubmenu = item.Kind == MenuItemKind.Submenu;
+        var isHighlighted = Navigator.HighlightedAt(Depth) == itemIndex;
+        var submenuOpen = isSubmenu && isHighlighted && Navigator.Path.Count > Depth + 1;
+
+        <li role="none" class="menu-entry">
+            <div role="@(item.Kind == MenuItemKind.Toggle ? "menuitemcheckbox" : "menuitem")"
+                 class="menu-item @(isHighlighted ? "highlighted" : null)"
+                 tabindex="-1"
+                 data-menu-path="@path"
+                 aria-disabled="@(enabled ? null : "true")"
+                 aria-checked="@(item.Kind == MenuItemKind.Toggle ? (isChecked == true ? "true" : "false") : null)"
+                 aria-haspopup="@(isSubmenu ? "menu" : null)"
+                 aria-expanded="@(isSubmenu ? (submenuOpen ? "true" : "false") : null)"
+                 title="@(item.IsPlaceholder ? NotAvailableYet : null)"
+                 @onmouseenter="() => OnHover.InvokeAsync((Depth, itemIndex))"
+                 @onclick="() => OnChoose.InvokeAsync((Depth, itemIndex))">
+                <span class="menu-check">
+                    @if (isChecked == true)
+                    {
+                        <Icon Name="check" />
+                    }
+                </span>
+                <span class="menu-label"><MenuLabel Item="item" ShowAccessKey="ShowAccessKeys" /></span>
+                <span class="menu-shortcut">@item.ShortcutLabel</span>
+                <span class="menu-arrow">
+                    @if (isSubmenu)
+                    {
+                        <Icon Name="chevron-right" />
+                    }
+                </span>
+            </div>
+            @if (submenuOpen)
+            {
+                <MenuList Items="item.Items" Depth="Depth + 1" PathPrefix="@path" Navigator="Navigator" IsEnabled="IsEnabled"
+                          CheckedState="CheckedState" ShowAccessKeys="ShowAccessKeys" OnHover="OnHover" OnChoose="OnChoose" />
+            }
+        </li>
+    }
+</ul>
+
+@code {
+    public const string NotAvailableYet = "Not available yet";
+
+    // The element keyboard focus belongs on: the highlighted item in the deepest open menu, that menu itself
+    // when nothing in it is highlighted, or the focused menu on the bar.
+    public static string FocusSelector(IReadOnlyList<int> path)
+    {
+        var depth = path.Count - 1;
+        if (depth == 0)
+        {
+            return $"[data-menu-path='{path[0]}']";
+        }
+
+        var menu = string.Join("-", path.Take(depth));
+        return path[depth] < 0 ? $"[data-menu-list='{menu}']" : $"[data-menu-path='{menu}-{path[depth]}']";
+    }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MenuItem> Items { get; set; } = [];
+
+    // 1 for a menu opened from the bar, 2 for its submenus, and so on, as MenuNavigator counts.
+    [Parameter, EditorRequired]
+    public int Depth { get; set; }
+
+    // The navigator path that leads to this menu, joined with "-"; items and focus are found by it.
+    [Parameter, EditorRequired]
+    public string PathPrefix { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public MenuNavigator Navigator { get; set; } = null!;
+
+    [Parameter, EditorRequired]
+    public Func<MenuItem, bool> IsEnabled { get; set; } = null!;
+
+    [Parameter, EditorRequired]
+    public Func<MenuItem, bool?> CheckedState { get; set; } = null!;
+
+    [Parameter]
+    public bool ShowAccessKeys { get; set; }
+
+    [Parameter]
+    public EventCallback<(int Depth, int Index)> OnHover { get; set; }
+
+    [Parameter]
+    public EventCallback<(int Depth, int Index)> OnChoose { get; set; }
+}

@@ -21,7 +21,7 @@ This document records the technical design of the project and the reasoning behi
 - **CSS and HTML features come free.** The preview, user stylesheets, `<style>` blocks, HTML export, and printing all use a real browser engine, so they render consistently.
 - **One interface for future platforms.** MAUI can host the same components on Android, and a Blazor web app can host them on the web. Only Windows is built for now, but nothing has to be rewritten to add the others.
 - **C#**, which is the preferred language.
-- **Testable.** Logic lives outside the UI in plain class libraries, which is where the 85% coverage target applies.
+- **Testable.** Logic lives outside the UI in plain class libraries. The 85% coverage target applies to those libraries, to the Razor components (tested with bUnit), and to the editor's JavaScript.
 - **Lighter than Electron.** WebView2 is part of Windows 11, so no browser engine is bundled. Expected footprint: an install of about 100–150 MB self-contained, roughly 150–250 MB of memory when idle, and a cold start of 1–2 seconds. These are typical figures for the stack, not measurements of this app; see [Performance baseline](#performance-baseline).
 
 ### Options considered
@@ -71,7 +71,8 @@ The baseline passes. Most of the install size is the Windows SDK and WinUI libra
 | XLSX export | [ClosedXML](https://github.com/ClosedXML/ClosedXML) | MIT |
 | PDF export | WebView2's print-to-PDF, so no extra dependency | — |
 | Unit tests | [xUnit](https://xunit.net/) | Apache-2.0 |
-| Component tests | [bUnit](https://bunit.dev/) | MIT |
+| Component tests | [bUnit](https://bunit.dev/) 2.15.2, in `tests/Bugadillo.UI.Tests` | MIT |
+| Icons | [Lucide](https://lucide.dev/) 1.77.0. Only the SVGs used are copied into `Bugadillo.UI/wwwroot/icons/`, with the license; there is no package dependency. The footnote icon is drawn to match. | ISC (some icons MIT, from Feather) |
 | Coverage | [coverlet](https://github.com/coverlet-coverage/coverlet) | MIT |
 | Editor JavaScript tests | [Vitest](https://vitest.dev/) with its V8 coverage provider, in [jsdom](https://github.com/jsdom/jsdom). Development only; not part of the app. jsdom was chosen over happy-dom for its more complete DOM, at the cost of needing Node 24.15 or later. | MIT |
 | Configuration | Microsoft.Extensions.Configuration (JSON, environment variables, binder) | MIT |
@@ -191,7 +192,7 @@ The default is a toggle between edit mode and preview mode. A setting offers a s
   - Only blocks at the top level of the note are rewritten. A block inside a list or a block quote isn't, because the inserted blank lines would end the list or quote.
   - `pre`, `script`, `style`, and `textarea` keep raw content, since HTML treats their content as raw.
   - Markdown inside inline HTML, such as `<span>*text*</span>` within a paragraph, already renders, as CommonMark specifies.
-- **Toggle:** the editor stays loaded but hidden while the preview is shown, so its undo history and cursor survive switching back. The text is read from the editor only when the preview is opened. There is no per-keystroke traffic between JavaScript and C#.
+- **Toggle:** the toolbar's Toggle Preview button switches modes. The editor stays loaded but hidden while the preview is shown, so its undo history and cursor survive switching back. The text is read from the editor only when the preview is opened. There is no per-keystroke traffic between JavaScript and C#. Focus moves to the preview when it opens and back to the editor when it closes. Editing commands are disabled while the preview is shown.
 - **Sanitizing:** HtmlSanitizer keeps `<style>` blocks, but rewrites their CSS in a normalized form (for example, `green` becomes `rgba(0, 128, 0, 1)`) and drops properties it doesn't recognize. It also allows `class` and `id` attributes and `mailto:` links, and removes scripts, event handlers, `javascript:` URLs, and frames.
 - **Bundle size:** the editor bundle is about 500 KB minified, mostly because `lang-markdown` includes HTML, CSS, and JavaScript highlighting for embedded code. It loads from disk, so this hasn't been optimized. If startup measurements show it matters, the embedded-language support can be trimmed.
 
@@ -203,19 +204,37 @@ The default is a toggle between edit mode and preview mode. A setting offers a s
 | Click in the left margin | Selects the whole line, including its line break. Dragging selects line by line, and Shift + click extends the selection by whole lines. The margin is an empty CodeMirror gutter (`lineSelection.js`) that takes the place of the content's left padding. A line that wraps is selected in full. |
 | Drag selected text | Moves it; holding Ctrl when releasing copies it instead. A caret shows where it will land, and Esc cancels. A click inside the selection without dragging places the cursor there. Dropping onto the selection itself does nothing. The move is one undo step. CodeMirror relies on the browser's native drag and drop for this, which didn't work in the app's WebView2 host in testing: the drag never took over, and CodeMirror fell back to starting a new selection. `dragMove.js` therefore moves text with mouse events. The distance the pointer must move before a drag starts is `Editor:DragThresholdPixels` in the environment file (4, matching Windows' default). Near the editor's top or bottom edge, within `Editor:DragScrollMarginPixels` (24 by default), the editor scrolls, faster the further the pointer goes into the margin or past the editor. Dragging text in from other apps still uses native drag and drop. |
 | Alt + Up / Alt + Down (move block) | Applies to the selection if there is one, otherwise the current line. A partial selection moves every line it touches. CodeMirror's own `moveLineUp` and `moveLineDown` do exactly this. |
-| Edit > Sort | Sorts the selected lines, or the whole document if nothing is selected. List items keep their nested children. Undoable like any edit. |
-| Edit > Clear Formatting | Strips Markdown formatting from the selection. |
+| Edit > Comment / Uncomment | One-way versions of Ctrl + /, with the same rules. Comment is disabled when the section is already entirely inside one comment; Uncomment is disabled when it isn't. |
+| Edit > Sort > A-Z / Z-A | Sorts the lines the selection touches, or the whole note (after any front matter) with no selection, and selects the sorted lines. See [Sorting](#sorting). |
+| Edit > Clear Formatting | See [Clear formatting](#clear-formatting). |
+| Edit > Cut / Copy / Paste | The menu items go through the host's clipboard (`ISystemClipboard`), because the web view lets only a key press read the clipboard. With nothing selected, Cut and Copy take the whole line, as the keys do. Paste replaces the selection and counts as a paste, so footnote clean-up treats it like Ctrl + V. |
+| Insert > Table | Asks for the size in a dialog: rows (including the header) and columns, up to `Editor:TableSizeLimit` (100). The toolbar button offers a grid instead, `Editor:TablePickerSize` cells square (8). The table goes on a blank current line, or after the current line, with a blank line on each side, and the cursor lands in the first header cell. `MarkdownTables` in C#. |
+| Insert > Footnote | Inserts a footnote after the selection, exactly as typing `[^` does. |
+| Insert > Blockquote | Adds `> ` to each line the selection touches, or to the current line. It only adds: quoted lines gain another level. Blank lines among several get `>` alone, so the quote continues without trailing spaces. `Blockquotes` in C#. |
+| View > Word Wrap | Turns line wrapping on or off. On by default; not saved yet. |
 
 ### Keyboard shortcuts
 
-- **One registry.** `Shortcuts` in `Bugadillo.Core/Keyboard` lists every command shortcut: the command name, its scope, and its keys. The first key is the one shown in menus (for example, Redo is labeled Ctrl+Y and also bound to Ctrl+Shift+Z). The toolbar task will take menu labels from the same list.
+- **One registry.** `Shortcuts` in `Bugadillo.Core/Keyboard` lists every command shortcut: the command name, its scope, and its keys. The first key is the one shown in menus (for example, Redo is labeled Ctrl+Y and also bound to Ctrl+Shift+Z). Menu items take their shortcut labels from this list.
 - **Scopes:**
-  - `Editor`: bound in CodeMirror's keymap, so they work while the editor has focus. The editor receives the list from C# when it's created and maps each command name to a handler in `keymap.js`.
+  - `Editor`: bound in CodeMirror's keymap, so they work while the editor has focus. The editor receives the list from C# when it's created and binds each command name to the function of the same name in `commands.js`, the map that menus and toolbar buttons run as well.
   - `Application`: work wherever focus is. `shortcuts.js` listens for key presses before any element sees them and calls `Shell.RunCommand`, which passes the command to `ApplicationCommands`. Zoom is the only one so far; tabs, saving, and the explorer will add more.
   - `Native`: cut, copy, and paste, which the web view handles itself. They're in the registry only for their labels.
 - **Explicit keymap.** CodeMirror's `defaultKeymap` isn't used, because it binds keys the app will need: Alt+L, Alt+A, and Alt+U would block Alt + letter menu access, and Ctrl+I, Ctrl+[ and Ctrl+], Ctrl+Shift+K, and Ctrl+M are taken too. `keymap.js` instead lists the movement and editing keys the spec asks for (arrows, Ctrl + arrows, Home and End, Ctrl+Home and Ctrl+End, Page Up and Page Down, Backspace and Delete, Ctrl+Backspace and Ctrl+Delete, Enter, and Tab). Updating CodeMirror can't add bindings silently.
 - **Home** goes to the start of the line's text, then to the start of the line, as the spec requires. With word wrap, it goes to the start of the visual line first.
 - **Single-character keys and Shift.** For keys such as `+` or `/`, the character typed already reflects Shift (Shift + `=` types `+`), so Shift isn't compared for them, as in CodeMirror. Ctrl+Plus therefore works with or without Shift, and on the number pad. It's also bound to Ctrl+= so that it works without Shift.
+
+### Clear formatting
+
+Edit > Clear Formatting removes Markdown formatting from the selection, or from the current line with no selection, leaving the text as the preview reads it. `ClearFormatting` in C# parses the note with Markdig (with source positions) and works in three passes: whole blocks, line prefixes, then inline delimiters.
+
+- **Inline formatting is removed only inside the selection:** bold, italic, strikethrough, highlight, subscript, superscript, and inline code lose their delimiters; links become their text; images become their alt text; autolinks (`<https://…>`) lose their brackets; HTML tags are removed, keeping the text between them; hard line breaks become soft.
+- **Partly selected formatting** closes just outside the selection: `**ab [cd** ef]` becomes `**ab** cd ef`, and `[ab](u)` with `b` selected becomes `[a](u)b`. A delimiter put back at the selection's edge moves away from it past spaces and removed text, so it stays valid Markdown (a closing `**` can't follow a space). If that leaves the formatting outside the selection empty, its other delimiter is removed instead. Nested formatting resolves from the inside out. An image is replaced whole even when only partly selected.
+- **Block formatting applies to every line the selection touches:** heading markers (including a setext underline), list and task markers with the list's indentation (so nested items can't become code), and quote markers are removed. Horizontal rules and page breaks (`\\\`) are removed as lines. Indented code loses the four spaces that made it code.
+- **Structures that can't survive being split are cleared whole when touched:** a fenced code block loses both fences and keeps its content; a table becomes one line per row, with each cell's formatting cleared and the cells separated by spaces or tabs (`clearFormatting.tableCellSeparator` in the README).
+- **Kept as they are:** comments, front matter, link reference definitions (`[id]: url`), backslash escapes, and entities. Unescaping `\*` could create formatting rather than remove it.
+- **Footnotes:** if the section has footnote references, a dialog asks whether to keep them, remove the references, or inline each footnote's text in parentheses (`word (the note)`). An empty definition inlines as nothing. Definitions are kept in every case; footnote clean-up then handles any orphaned by the change, as with any edit.
+- **Known limitation:** a block inside an HTML element with the `markdown` attribute is seen as raw HTML here, so Clear Formatting removes its tags but not the Markdown formatting inside it.
 
 ### Comment toggling
 
@@ -233,6 +252,23 @@ Ctrl + / toggles an HTML comment. `HtmlComments.Toggle` in C# decides the edit, 
 `<!--` inside code or front matter isn't a comment. A comment with no `-->` runs to the end of the note, as in HTML. Commenting a footnote part is still a removal for [`footnotes.onDelete`](#atypical-markdown-syntax), so its partner is commented too.
 
 Known limitation: if the text being commented contains `-->` inside code, for example `` `-->` ``, that `-->` ends the comment early when rendered, because HTML ignores Markdown code inside a comment.
+
+### Sorting
+
+Sort works on Markdown blocks, as the preview shows them, not on raw lines. Decided by the engineer after task 9.
+
+- **Blocks:** the note is split into its top-level blocks with Markdig (paragraphs, lists, tables, code blocks, quotes, headings, and so on). Lines never move from one block to another. Lines Markdig takes out of the document, such as link and footnote definitions, form blocks of their own.
+- **Inside each block:**
+  - A paragraph is one item: lines joined by soft line breaks render as one paragraph and stay together. Hard line breaks (two or more trailing spaces, a trailing `\`, or `<br>`) split it into items, which are sorted. Each break stays at its position, so the last item still ends the paragraph.
+  - A list's items are sorted. Lines indented further than the least indented ones belong to the item above them, so items keep their nested children, blank lines inside them, and lazy continuation lines (unindented text right after an item's text). Nested items are sorted within their parent, at every level, or to a set number of levels for Shallow and Custom Sort. Below the top level only list items move: a paragraph or code inside an item, after a blank line, stays in place and splits the nested items around it into runs sorted separately. When every item in a run is numbered, the numbers stay in place and the items move between them. Indentation is measured after any `>` quote markers.
+  - A table's rows are sorted below its header, cell by cell.
+  - A code block's lines are sorted between its fences, as written; blank lines stay where they are.
+  - A quote's contents are sorted as a document of their own, by these same rules, with its `>` markers staying in place.
+  - Headings, rules, HTML blocks, and definitions aren't sorted inside.
+- **Arranging blocks:** with "by first line", groups of blocks are also reordered by their first shown line after their contents are sorted (a table by its header, a code block by its first line of code). Blocks with no blank line between them, such as a heading and its paragraph, move as one group, so a move can't merge blocks into a different structure. Blank lines between groups, and at the top and bottom, stay where they are.
+- **When to ask:** if the lines span several blocks and at least one isn't a paragraph (looking inside quotes too), a dialog offers "Sort Blocks in Place" and "Sort Blocks by First Line" as bold links, with a close button in place of Cancel and no message under the title, plus checkboxes for the contents to sort: List Items, Table Rows, Code Contents, and Blockquote Contents, offering only the kinds present. Lists and quotes start checked; table rows and code start unchecked, because their order usually means something. Paragraphs split by hard breaks are always sorted. Otherwise no dialog is shown: several paragraphs are arranged by their first line, and a single block has its contents sorted.
+- **Comparison** is by the text the preview shows: list, task, quote, and heading markers, formatting, link targets (a link compares by its text, an image by its alt text), footnote references, and HTML tags are left out (`SortKeys`, which renders the line with Markdig's plain-text output). Code compares as written. Comparison is natural and ignores case: numbers compare by value (item 2 before item 10). Equal items keep their order.
+- **One undo step.** `LineSorter` (regions and the public API), `BlockSorter` (blocks and arranging), `ListItemSorter`, and `SortKeys` in C#; the dialog is `EditingDialogs.SortBlocks`, asked by `MarkdownEditor`.
 
 ### Find and replace
 
@@ -367,6 +403,46 @@ The footer shows:
 - a Caps Lock indicator
 - `OVER` when Insert mode is off
 - warnings, such as conflicting folder stylesheets
+
+View > Status Bar hides and shows it (`WindowLayout`). It's shown by default; the choice isn't saved until program settings exist.
+
+## Toolbar and Menus
+
+The window header holds the menu bar on the left and the toolbar buttons in the center, as concept.md's "Header Toolbars" section describes. The menus and buttons are defined as data in `Bugadillo.Core/Menus` (`MenuBar`, `Toolbar`) and drawn by `AppMenuBar` and `ToolbarButtons`.
+
+- **Placeholders:** an item or button without a command is a feature that isn't built yet. It's shown disabled, with the tooltip "Not available yet", and keyboard navigation skips it. A submenu made only of placeholders (Open Recent, the export menus) is a placeholder too. The View button's menu of views is all placeholders, so the button is disabled.
+- **Access keys** are marked in the item's text with `&` (`E&xit`), as in Windows, and are underlined while the menus are used from the keyboard. Tests check that every item has one and that no menu repeats a letter.
+- **Keyboard:**
+  - Alt pressed and released on its own enters the menu bar, focusing File and showing the access keys; pressing it again leaves.
+  - Alt + a menu's letter opens that menu.
+  - In the bar, Left and Right move between menus, and Down, Up, Enter, or Space open the focused one.
+  - In a menu, Up and Down move (skipping separators and disabled items, and wrapping), Home and End jump to the ends, Right opens a submenu (or moves to the next menu), Left closes a submenu (or moves to the previous menu), Enter or Space chooses, and Esc closes one level at a time. A letter chooses the item with that access key, or moves between items sharing it.
+  - Tab closes the menus.
+  - The logic is `MenuNavigator` in C#; `menus.js` catches the keys, because Alt has to be seen before the editor or the web view acts on it, and a key's default must be prevented as it's pressed.
+- **Pointer:** clicking a menu opens or closes it, hovering over another menu while one is open switches to it, hovering over a submenu opens it, and clicking outside closes everything.
+- **Focus** returns to where it was before the menus took it, once they close. A command from the editor's menus then runs in the editor, which takes focus back. The menu bar is not a Tab stop, as in Windows: it's reached with Alt or the mouse.
+- **State:** each time the menus open, they ask the editor for a snapshot (text, selection, undo and redo depth, word wrap), and `CommandAvailability` decides what is enabled and checked. Undo and Redo follow the history, Comment and Uncomment follow the selection, toggles show their state, and every text command is disabled while the preview is shown.
+- **Command routing:** menus, buttons, and application shortcuts all go through `Shell.RunCommandAsync`. Window commands (zoom, Status Bar, Exit) run in `ApplicationCommands`, Toggle Preview in `DocumentPane`, and everything else in the editor, by name, through `commands.js`. Commands whose edit is computed in C# (comment, sort, clear formatting, quotes, tables) call back into `MarkdownEditor`, and the editor applies the result as one undo step if the note hasn't changed meanwhile, as footnote edits do.
+- **Staying on screen:** a submenu that would pass the window's right edge opens to the left, a context menu that would pass it moves left, and a menu that would pass the bottom moves up (`keepMenusInView` in `menus.js`). The shifts are CSS custom properties, which inherit, so every menu is given its own value, zero when it fits; otherwise a submenu would repeat its parent's shift and open above its item.
+- **Shared drawing:** `MenuList` draws every menu, from the bar or a context menu, and owns the menu styles (`MenuList.razor.css`) and the rule for where keyboard focus goes (`MenuList.FocusSelector`).
+- **Toolbar buttons** are View (views of the current item), Toggle Preview (pressed while the preview is shown), Insert Table (a grid of sizes: arrow keys or the pointer choose, Enter or a click inserts, Esc closes), Insert Footnote, and Bookmark. Insert buttons are disabled in the preview.
+- **Icons** are Lucide SVGs drawn as a CSS mask over the text color, so they follow the theme. `Icon.razor` passes the file to the stylesheet as a `--icon` custom property, and that URL must be root-absolute (`/_content/...`). WebView2 resolves a relative `url()` inside a custom property against the stylesheet that uses it, which is the UI library's bundle under `/_content/Bugadillo.UI/`, not the page, so a relative path silently draws nothing.
+
+### Context menus
+
+Right-clicking the editor, or pressing the Menu key or Shift + F10 in it, opens the editor's own menu instead of the browser's. Context menus are defined in `ContextMenus` (`Bugadillo.Core/Menus`) and drawn by `ContextMenu`, which reuses `MenuList` and `MenuNavigator`. The navigator treats a context menu as a bar with one hidden menu, so Esc in its top menu closes it and Left and Right don't switch menus.
+
+- **Editor menu:** Undo, Redo, Cut, Copy, Paste, Clear Formatting, Comment, Uncomment, Select All, and Sort, enabled by the same `CommandAvailability` rules as the Edit menu.
+- **Sort:** outside a list, Sort offers A-Z and Z-A, the same commands as Edit > Sort. When the selection or cursor touches a list (found by Markdig), it offers instead Shallow Sort (top level only) and Deep Sort (every level), each with A-Z and Z-A, and Custom Sort..., which asks in a dialog for the number of levels, counted from the top (at most as many as the list has), and offers Sort A-Z, Sort Z-A, and Cancel. These list sorts act on the selected lines, or with no selection on the whole list around the cursor rather than the whole note. Every sort follows the rules in [Sorting](#sorting), including its dialog when the lines span mixed blocks.
+- **Opening:** at the pointer for a right-click, which first moves the cursor there if it's outside the selection, as in Windows text boxes; at the cursor for the keyboard, with the first item highlighted and access keys underlined. `contextMenu.js` catches both and calls `MarkdownEditor.OpenContextMenu`, which takes an editor snapshot so the menu reflects that moment. The browser also sends its own contextmenu event after the Menu key; one arriving within 500 ms of the key is ignored, so the menu doesn't open twice.
+- **Not covered:** the find panel's text boxes and the preview keep the browser's menu.
+
+### Dialogs
+
+`DialogService` in `Bugadillo.Core/Dialogs` shows one dialog at a time: a caller awaits `ShowAsync` with a `DialogRequest` (title, an optional message, choices, optional number fields and checkboxes, and a layout), and the window's `DialogHost` draws it. A null answer means it was cancelled. Esc cancels. Enter chooses the default choice unless a button has focus, in which case the button handles Enter itself; otherwise the keypress would pick the default before the focused button's click. Number fields are clamped to their range.
+
+- **Layouts:** `Buttons` puts the choices in a row of buttons at the bottom, with Cancel as one of the choices. `Links` puts each choice on its own line as a link and replaces Cancel with a close button (×) in the upper right. Links suit a dialog whose choices are the answer itself, such as Sort's; buttons suit a form that is filled in and confirmed.
+- **Checkboxes** sit in one evenly spaced row while it fits, and one per line otherwise, never split across lines part way. CSS can't make that all-or-nothing choice when the threshold depends on the labels, so `wwwroot/layout.js` (`keepOnOneLine`) checks whether the row overflows when it opens and when the window resizes, and adds the `stacked` class if it does. Focus moves into the dialog when it opens and returns to where it was when it closes. Tab isn't confined to the dialog yet; that waits for the focus work recorded in plan.md. Dialogs can also have checkboxes. The dialogs so far are Clear Formatting's footnote question, Insert Table's size, Custom Sort's levels, and Sort's question about mixed blocks (`EditingDialogs`).
 
 ## Exports
 

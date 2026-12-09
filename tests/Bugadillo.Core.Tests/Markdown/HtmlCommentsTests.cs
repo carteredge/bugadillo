@@ -116,6 +116,47 @@ public sealed class HtmlCommentsTests
     public void Toggle_SelectionEndingInsideADelimiter_EndsWhereTheDelimiterWas() =>
         Assert.Equal("<!-- «a »b -->", Toggle("«a <!-»- b -->"));
 
+    [Theory]
+    [InlineData("A «b» c", "A <!-- «b» --> c")]
+    [InlineData("a\n|\nb", "a\n<!-- | -->\nb")]
+    public void Comment_OutsideComments_Comments(string before, string after)
+    {
+        var (text, from, to) = Unmark(before);
+        var comment = HtmlComments.Comment(text, from, to)!;
+
+        Assert.Equal(after, Mark(comment.Edit.ApplyTo(text), comment.SelectionFrom, comment.SelectionTo));
+    }
+
+    [Theory]
+    [InlineData("<!-- a «b» c -->")]
+    [InlineData("<!-- b| -->")]
+    public void Comment_AlreadyCommented_ReturnsNull(string marked)
+    {
+        var (text, from, to) = Unmark(marked);
+
+        Assert.Null(HtmlComments.Comment(text, from, to));
+    }
+
+    [Fact]
+    public void Uncomment_InsideAComment_Uncomments()
+    {
+        var (text, from, to) = Unmark("<!-- a «b» c -->");
+        var uncomment = HtmlComments.Uncomment(text, from, to)!;
+
+        Assert.Equal("<!-- a --> «b» <!-- c -->", Mark(uncomment.Edit.ApplyTo(text), uncomment.SelectionFrom, uncomment.SelectionTo));
+    }
+
+    [Theory]
+    [InlineData("A «b» c")]
+    [InlineData("«<!-- a --> b»")]
+    [InlineData("plain|")]
+    public void Uncomment_NotInsideOneComment_ReturnsNull(string marked)
+    {
+        var (text, from, to) = Unmark(marked);
+
+        Assert.Null(HtmlComments.Uncomment(text, from, to));
+    }
+
     [Fact]
     public void Toggle_ReturnsASingleEdit() =>
         Assert.Equal(new TextEdit(2, 3, "<!-- b -->"), HtmlComments.Toggle("a b c", 2, 3).Edit);

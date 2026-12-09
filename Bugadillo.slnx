@@ -6,5 +6,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bugadillo.Core.Tests/Bugadillo.Core.Tests.csproj" />
+    <Project Path="tests/Bugadillo.UI.Tests/Bugadillo.UI.Tests.csproj" />
   </Folder>
 </Solution>

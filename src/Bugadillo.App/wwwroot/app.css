@@ -13,7 +13,12 @@
     --search-match: rgba(255, 214, 0, 0.35);
     --search-match-current: rgba(255, 140, 0, 0.45);
     --search-area: rgba(0, 150, 100, 0.12);
+    --popup-shadow: rgba(0, 0, 0, 0.18);
+    --dialog-backdrop: rgba(0, 0, 0, 0.25);
+    --selection-accent: #cfe3fb;
+    --selection-accent-border: #5b9bd5;
     --muted-text: #6b6b6b;
+    --link: #1a5fb4;
     --code-font: Consolas, 'Cascadia Mono', monospace;
     --editor-text: var(--text);
     --editor-background: var(--background);

@@ -1,0 +1,144 @@
+.dialog-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: var(--dialog-backdrop);
+}
+
+.dialog {
+    position: fixed;
+    top: 30%;
+    left: 50%;
+    z-index: 201;
+    transform: translate(-50%, -30%);
+    box-sizing: border-box;
+    min-width: 20rem;
+    max-width: calc(100% - 2rem);
+    padding: 1rem 1.25rem;
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px var(--popup-shadow);
+}
+
+.dialog-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+}
+
+.dialog-title {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.dialog-close {
+    display: flex;
+    margin: -0.25rem -0.5rem 0 0;
+    padding: 0.2rem;
+    color: var(--muted-text);
+    background: none;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.dialog-close:hover {
+    color: var(--text);
+    background: var(--control-hover);
+}
+
+.dialog-message {
+    margin: 0 0 0.75rem;
+}
+
+.dialog-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+}
+
+.dialog-field input {
+    width: 5rem;
+    font: inherit;
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0.15rem 0.4rem;
+}
+
+/* The checkboxes neither shrink nor wrap, so a row too wide overflows and layout.js stacks it instead. */
+.dialog-checkboxes {
+    display: flex;
+    justify-content: space-between;
+    gap: 1.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.dialog-checkboxes.stacked {
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dialog-checkbox {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+}
+
+.dialog-links {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.6rem;
+    margin: 1rem 0.5rem 0.25rem;
+}
+
+.dialog-link {
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--link);
+    text-decoration: underline;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.dialog-link:hover {
+    text-decoration-thickness: 2px;
+}
+
+.dialog-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.dialog-button {
+    font: inherit;
+    color: var(--text);
+    background: var(--control-background);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.25rem 0.9rem;
+    cursor: pointer;
+}
+
+.dialog-button:hover {
+    background: var(--control-hover);
+}
+
+.dialog-button.default {
+    border-color: var(--selection-accent-border);
+}

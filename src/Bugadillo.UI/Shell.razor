@@ -2,18 +2,26 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject ApplicationCommands Commands
+@inject WindowLayout Layout
 @inject ILogger<Shell> Logger
 
 <ErrorBoundary>
     <ChildContent>
         <div class="shell">
-            <header class="toolbar" aria-label="Toolbar"></header>
+            <header class="toolbar" aria-label="Toolbar">
+                <AppMenuBar OnCommand="RunMenuCommandAsync" GetEditorState="GetEditorStateAsync" />
+                <ToolbarButtons IsPreview="IsPreview" OnCommand="RunCommandAsync" />
+            </header>
             <aside class="side-panel" aria-label="Project explorer"></aside>
             <nav class="tabs" aria-label="Open items"></nav>
             <main class="document">
-                <DocumentPane />
+                <DocumentPane @ref="documentPane" OnModeChanged="StateHasChanged" />
             </main>
-            <footer class="status-bar" aria-label="Status bar"></footer>
+            @if (Layout.StatusBarVisible)
+            {
+                <footer class="status-bar" aria-label="Status bar"></footer>
+            }
+            <DialogHost />
         </div>
     </ChildContent>
     <ErrorContent>
@@ -26,18 +34,47 @@
 @code {
     private const string ShortcutsModulePath = "./_content/Bugadillo.UI/shortcuts.js";
 
+    private DocumentPane? documentPane;
     private IJSObjectReference? shortcutsModule;
     private IJSObjectReference? shortcutsRegistration;
     private DotNetObjectReference<Shell>? selfReference;
 
+    private bool IsPreview => documentPane?.IsPreview ?? false;
+
+    protected override void OnInitialized() => Layout.Changed += OnLayoutChanged;
+
+    private void OnLayoutChanged() => InvokeAsync(StateHasChanged);
+
     [JSInvokable]
-    public void RunCommand(string command)
+    public Task RunCommand(string command) => RunCommandAsync(new CommandRequest(command));
+
+    private Task RunMenuCommandAsync(string command) => RunCommandAsync(new CommandRequest(command));
+
+    // Window commands run here; Toggle Preview belongs to the document; everything else is an editor command.
+    public async Task RunCommandAsync(CommandRequest request)
     {
-        if (!Commands.Run(command))
+        if (Commands.Run(request.Command))
         {
-            Logger.LogWarning("No application command is named {Command}.", command);
+            return;
         }
+
+        if (documentPane is null)
+        {
+            Logger.LogWarning("The {Command} command ran before the document was ready.", request.Command);
+            return;
+        }
+
+        if (request.Command == Core.Keyboard.Commands.TogglePreview)
+        {
+            await documentPane.TogglePreviewAsync();
+            return;
+        }
+
+        await documentPane.RunEditorCommandAsync(request.Command, request.Arguments);
     }
+
+    private Task<EditorState> GetEditorStateAsync() =>
+        documentPane?.GetEditorStateAsync() ?? Task.FromResult(EditorState.Unavailable);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -54,6 +91,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        Layout.Changed -= OnLayoutChanged;
         try
         {
             if (shortcutsRegistration is not null)

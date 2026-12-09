@@ -2,6 +2,123 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Task 9 follow-ups (from the engineer's manual testing)
+
+**Done:**
+- Toggle checks didn't show; no icon drew at all (see the Task 9 entry below).
+- Sort kept children with their parents but never sorted them. Nobody had decided that; I left it at the top level without saying so. The engineer decided:
+  - Sort sorts every level by default.
+  - The editor gets a right-click menu with the edit items and Sort. In a list, Sort offers Shallow Sort, Deep Sort (each with A-Z and Z-A), and Custom Sort..., whose dialog asks how many levels to sort, counted from the top.
+- `LineSorter` sorts nested list items within their parent, down to an optional number of levels. Below the top level only list items move, so text wrapped inside an item is never reordered. A list sort without a selection covers the list around the cursor.
+- Writing the quote test found an older bug: indentation was measured before `>` markers, so nested lists in quotes were flattened. Fixed.
+- New `ContextMenu` component and `contextMenu.js`. Menu styles moved to `MenuList.razor.css`, and `menus.js` shares its key, click, and focus handling between the bar and context menus. `MenuNavigator` gained a context-menu mode.
+- Tests: 536 Core, 87 component, and 221 JavaScript tests pass. JavaScript coverage is 100%, and the `Bugadillo.UI` package is at 97.6% line and 96.2% branch coverage.
+- Launched the app and right-clicked a list: the menu draws, list detection works, and the list Sort submenu opens.
+
+**Went well:**
+- Checking the real app with screenshots caught the icon bug that the component tests missed.
+
+**Went wrong:**
+- I made the child-sorting decision silently when building Sort. It should have been one of the open rules I asked about.
+- My scripted keystrokes didn't reach the window, so the context menu's keyboard use (Menu key, Shift + F10, arrows) is untested in the app.
+
+**To change:**
+- When an approved rule leaves a case open (here, nested levels), ask about the case instead of picking a behavior.
+
+### Second round
+
+**Done:**
+- A sort of a plain line, a blank line, and a list split the list around the blank line. Cause: the rule I wrote, that blank lines stay in place while lines move around them, mixed lines from different blocks. The engineer redesigned Sort around Markdown blocks (see design.md, "Sorting"):
+  - lines never move between blocks;
+  - comparison uses the shown text;
+  - paragraphs stay whole except at hard line breaks;
+  - a dialog for mixed blocks offers in-place or by-first-line sorting, with checkboxes for which contents to sort.
+- I filled the cases the answers left open, to confirm with the engineer:
+  - plain paragraphs alone are arranged by first line;
+  - a single block has its contents sorted;
+  - lists and quotes start checked, tables and code unchecked;
+  - adjacent blocks move as one group.
+- Lazy continuation lines now move with their list item. Before, they stayed behind as separators.
+- A context menu's submenu near the bottom of the window opened above its item: the menu's upward shift is an inheriting CSS custom property, so the submenu applied it twice. Every menu now gets its own value.
+- Dialogs gained checkboxes.
+- Tests: 574 Core, 92 component, and 222 JavaScript tests pass. Confirmed in the app: the engineer's example, the dialog, the sorted result, and the submenu's position.
+
+**Went wrong:**
+- The blank-line rule was mine and was never asked about; the same miss as the first round.
+- Clicking blind at a guessed menu position in the app ran Comment on the test note. It was undone, and nothing is saved yet, but next time I'll screenshot before clicking.
+
+**To change:**
+- When driving the app, screenshot before each click whose target I haven't seen.
+
+### Third round
+
+**Done:**
+- The engineer confirmed sorting works. Sort's dialog was cleaned up:
+  - just the title, no message;
+  - the checkboxes on one evenly spaced line while they fit, otherwise one per line;
+  - the choices as links, one per line;
+  - Cancel replaced by a close button (×) in the corner.
+- Dialogs gained a layout (`Buttons` or `Links`) and an optional message. Only Sort uses `Links`; the other dialogs are unchanged.
+- CSS can't decide "all on one line or one per line" when the threshold depends on the labels, so a small script (`wwwroot/layout.js`) checks whether the row overflows and stacks it.
+- Fixed in passing:
+  - Enter on a focused dialog button picked the default choice, because the dialog's Enter handler ran before the button's click. Enter is now left to the focused button.
+  - A dialog's `max-width` measured only the content box, so a dialog could fill the whole window. It now uses `border-box`.
+- Tests: 574 Core, 97 component, and 223 JavaScript tests pass. Confirmed in the app: the dialog's look, the close button, stacking in a narrow window and back on a wide one, and a link sorting.
+
+**Went wrong:**
+- Nothing new. The narrow-window check caught the `max-width` problem, which tests couldn't have shown.
+
+### Process feedback after task 9
+
+The engineer raised three process problems:
+- **Task 9 was checked off while still in review.** It is unchecked again. plan.md's workflow now says a task stays unchecked until the engineer accepts it.
+- **bUnit was recorded only in design.md and the README.** Adding it changed how work is tested, so it belonged in plan.md's workflow too. The workflow now lists bUnit, and says to record each decision everywhere it applies. I asked whether the 85% target covers components instead of guessing; the engineer said yes, and plan.md, the README, and design.md now say so.
+- **I chose how nested lists sort without asking.** Rules I filled in myself have caused rework more than once (nested lists, then blank lines in sorts). The workflow now says to ask whenever a requirement leaves a behavior open.
+
+**To change:**
+- Before writing a behavior the request doesn't state, ask.
+- After each decision, check README, design.md, plan.md, tasks.md, and retro.md for every place it belongs.
+- Check a task off only after the engineer accepts it.
+
+## Task 9: Add toolbars
+
+**Done:**
+- Scope, set by the engineer:
+  - Wire everything already built, plus new small commands, plus Sort and Clear Formatting.
+  - Placeholders are shown disabled.
+  - Icons are vendored Lucide SVGs.
+  - bUnit for component tests.
+- The engineer settled the open rules:
+  - Clear Formatting removes everything except comments, only inside the selection, with a dialog for footnotes and the table separator as a project setting (default spaces).
+  - Sort compares naturally and ignores case.
+  - Comment and Uncomment are one-way, and Blockquote only adds.
+  - I proposed the remaining Clear Formatting rules, and the engineer approved them.
+- Menu bar (File, Edit, Insert, View) with Windows keyboard conventions, built from data in `Bugadillo.Core/Menus` and drawn by `AppMenuBar`. Toolbar buttons with a table-size picker. A dialog service and host.
+- New text operations in C#, each one undo step: `LineSorter`, `ClearFormatting`, `Blockquotes`, `MarkdownTables`, and one-way `HtmlComments.Comment` and `Uncomment`. `TextLines` holds the shared line helpers, and `SelectionEdit` replaces `CommentToggle`.
+- The editor's commands now live in one map (`commands.js`) used by keys, menus, and buttons. `textCommands.js` replaces `comments.js`.
+- Installed bUnit 2.15.2 (new `tests/Bugadillo.UI.Tests`) and vendored Lucide 1.77.0 icons, both approved.
+- Tests:
+  - 491 Core tests: 99.5% line and 96.8% branch coverage.
+  - 70 component tests: 97.2% line and 96.6% branch coverage of `Bugadillo.UI`.
+  - 198 JavaScript tests: 100% coverage, now including the hand-written scripts in `wwwroot`, which had no tests before.
+
+**Went well:**
+- Writing expected results by hand found real problems before the engineer would have:
+  - nested formatting resolved its boundary delimiters in the wrong order;
+  - an empty footnote definition inlined as "()".
+- Asking the engineer to approve a written-out set of Clear Formatting rules up front kept the edge cases from becoming guesses.
+
+**Went wrong:**
+- I told the engineer the dialog host keeps focus inside the dialog. It doesn't: Tab isn't confined yet. Corrected, and recorded in plan.md.
+- I took `index.html`'s close glyph for encoding damage and replaced it. It was a valid character that PowerShell 5 displayed wrongly, so I put it back, as an entity.
+- No icon drew in the real app, including the toggle checks the engineer reported missing. The icon URL was relative, and WebView2 resolved it against the UI library's CSS bundle instead of the page. The component tests only checked that the URL was there, not that it loads. Fixed with a root-absolute path, then confirmed by launching the app and screenshotting the View menu.
+- Several first attempts at tests failed for harness reasons: the `|` cursor marker clashed with table pipes, bUnit's `InvokeAsync` waited for the dialog, and a stale element after a re-render.
+
+**To change:**
+- Read files in PowerShell 5 with an explicit UTF-8 encoding before calling anything garbled.
+- Claim a behavior only after it's written and tested.
+- For visual work, launch the app and screenshot it before handing over; bUnit can't show whether CSS or assets resolve.
+
 ## Before task 9: JavaScript tests and coverage
 
 **Done:**
@@ -14,7 +131,7 @@ A log of each completed task: what was done, what went well, what didn't, and wh
 - Footnote syntax in an unclosed code fence was treated as real footnotes, and clean-up could delete one. Markdig's position data for an unclosed fence covers only its opening line.
 - Footnote syntax inside an HTML tag's attribute was treated as a real footnote.
 - In the find bar, Ctrl + Z after typing in a field did nothing, because the undo binding prevented the browser's default even when it didn't run.
-- Two renderer tests checked for a garbled form of the invisible marker character, so they could never fail. The marker is now written as `​` in source.
+- Two renderer tests checked for a garbled form of the invisible marker character, so they could never fail. The marker is now written as `\u200B` in source.
 
 **Went wrong:**
 - I told the engineer during the task 7 follow-ups that the untested lines in `ReusedFootnoteLabels` (76–79 and 82) were unreachable. Then I treated their review as still pending, although they had already done it. While writing these tests, I found inputs that reached those lines after all (the bugs above). With those bugs fixed, no input I've found reaches them, so they are defensive again.

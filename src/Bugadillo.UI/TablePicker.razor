@@ -1,0 +1,74 @@
+<div class="table-picker-backdrop" @onclick="() => OnCancel.InvokeAsync()"></div>
+<div class="table-picker" role="dialog" aria-label="Table size" tabindex="0" @ref="element"
+     @onkeydown="KeyDownAsync" @onkeydown:preventDefault @onkeydown:stopPropagation>
+    <div class="table-picker-grid" style="grid-template-columns: repeat(@Size, 1.1rem)">
+        @for (var row = 1; row <= Size; row++)
+        {
+            for (var column = 1; column <= Size; column++)
+            {
+                var cellRow = row;
+                var cellColumn = column;
+                <div class="table-picker-cell @(cellRow <= rows && cellColumn <= columns ? "selected" : null)"
+                     @onmouseenter="() => Highlight(cellRow, cellColumn)"
+                     @onclick="() => OnPick.InvokeAsync(new TableSize(cellRow, cellColumn))"></div>
+            }
+        }
+    </div>
+    <div class="table-picker-label" aria-live="polite">@rows &times; @columns</div>
+    <div class="table-picker-hint">The rows include the header.</div>
+</div>
+
+@code {
+    private ElementReference element;
+    private int rows = 1;
+    private int columns = 1;
+
+    [Parameter, EditorRequired]
+    public int Size { get; set; }
+
+    [Parameter]
+    public EventCallback<TableSize> OnPick { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private void Highlight(int row, int column)
+    {
+        rows = row;
+        columns = column;
+    }
+
+    // Every key is kept from the page (Tab included, which closes the picker), so arrows don't scroll or move the editor.
+    private async Task KeyDownAsync(KeyboardEventArgs args)
+    {
+        switch (args.Key)
+        {
+            case "ArrowRight":
+                columns = Math.Min(columns + 1, Size);
+                break;
+            case "ArrowLeft":
+                columns = Math.Max(columns - 1, 1);
+                break;
+            case "ArrowDown":
+                rows = Math.Min(rows + 1, Size);
+                break;
+            case "ArrowUp":
+                rows = Math.Max(rows - 1, 1);
+                break;
+            case "Enter" or " ":
+                await OnPick.InvokeAsync(new TableSize(rows, columns));
+                break;
+            case "Escape" or "Tab":
+                await OnCancel.InvokeAsync();
+                break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await element.FocusAsync();
+        }
+    }
+}

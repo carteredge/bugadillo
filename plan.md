@@ -7,10 +7,18 @@ Tracks the working plan for the project. [tasks.md](tasks.md) is the ordered tas
 For each task in [tasks.md](tasks.md):
 
 1. Review [concept.md](concept.md), this file, and [retro.md](retro.md).
-2. Complete the task.
-3. Add unit test coverage for any new code. The target is 85% for non-UI code, and for the editor's JavaScript (`npm run coverage` in `src/Bugadillo.UI/Editor/`, which enforces it).
-4. Update [README.md](README.md), [docs/design.md](docs/design.md), and [retro.md](retro.md) as needed.
-5. Check the task off in [tasks.md](tasks.md).
+2. Complete the task. When a requirement leaves a behavior open (for example, how nested list items sort), ask the engineer instead of choosing one.
+3. Add unit test coverage for any new code:
+   - non-UI code: xUnit, in `tests/Bugadillo.Core.Tests`, with an 85% target;
+   - the Razor components: bUnit, in `tests/Bugadillo.UI.Tests` (added in task 9), with an 85% target;
+   - the editor's JavaScript: Vitest, 85% target, enforced by `npm run coverage` in `src/Bugadillo.UI/Editor/`.
+4. Record every decision everywhere it applies:
+   - [README.md](README.md) and [docs/design.md](docs/design.md) for how things work and why;
+   - this file for workflow, open questions, and deferred work;
+   - [retro.md](retro.md) for what happened.
+
+   A decision that changes how work is done, such as adding a test tool, belongs in this file as well as design.md.
+5. Leave the task unchecked in [tasks.md](tasks.md) while the engineer reviews it, and check it off only after the engineer accepts it.
 
 ## Open Questions
 
@@ -53,8 +61,14 @@ Items decided against for now, or postponed to a later stage:
     - It should be built alongside exports, which display the same numbers.
 
     To settle before starting: the exact UN-style sequence (described as "starts with multiple asterisks, then uses the other traditional symbols"), and whether the style should apply per document or per export format.
-- **Focus management across components:** once focus leaves the find bar (for example, by tabbing past its close button), it isn't clear where it goes. Raised by the engineer after task 8. Address it once the rest of the app is in place, and define focus movement for all components together.
-- **Find in selection shortcut:** VS Code uses Alt + L, which the app keeps free for menus. Find in selection has no shortcut until the menus settle which keys are free.
+- **Focus management across components:** once focus leaves the find bar (for example, by tabbing past its close button), it isn't clear where it goes. Raised by the engineer after task 8. Address it once the rest of the app is in place, and define focus movement for all components together. Task 9 added two related cases:
+  - Dialogs don't yet keep Tab inside the dialog while it's open.
+  - The menu bar isn't a Tab stop, following Windows: it's reached with Alt or the mouse. Decide whether it should be.
+- **Find in selection shortcut:** VS Code uses Alt + L, which the app keeps free for menus. The menus now use Alt + F, E, I, and V; Alt + L is free, but later menus may want it. Decide when the menus are complete.
+- **Clear Formatting inside `markdown` HTML blocks:** the formatting inside such a block isn't cleared, only its tags are removed (see design.md, "Clear formatting"). Fix by having Clear Formatting parse the expanded text, as `LiteralRegions` does, and map the edits back.
+- **Menu placeholders:** the File menu (file handling task), the export menus and Print (exports task), Settings (program settings), the View button's views (view tasks), and Bookmark (bookmarks task) are disabled placeholders. Each task wires its own items; the File menu items with shortcuts (Ctrl + S and so on) get them in the shortcut registry then.
+- **Other context menus:** only the editor has its own right-click menu. The preview and the find panel's text boxes still show WebView2's menu, which includes developer items such as Inspect. Decide whether the preview gets its own menu (Copy, Select All), and turn off WebView2's default menu and developer tools in release builds, before the first deployment. The tab, table, and explorer context menus in concept.md will reuse `ContextMenu`.
+- **Enforcing .NET coverage:** the .NET test runs report coverage but don't fail below 85%, unlike `npm run coverage`. The engineer declined enforcing it for now (after task 9).
 - **Keep tables sorted:** an option to keep a Markdown table sorted automatically as rows are added. It would need the sort to be stored in the note's `tables` front matter, which currently stores only filters.
 
 ## Test Debt

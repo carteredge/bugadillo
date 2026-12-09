@@ -9,7 +9,7 @@ Review concept.md, plan.md, and retro.md. Complete the task. Once code is create
 - [x] Create basic text editor.
 - [x] Add additional/atypical Markdown syntax.
 - [x] Add text editor keyboard shortcuts.
-- [ ] Add toolbars.
+- [x] Add toolbars.
 - [ ] Add file handling (create/open/save functionality).
 - [ ] Add spellcheck.
 - [ ] Add tabs.

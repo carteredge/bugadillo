@@ -1,0 +1,17 @@
+@if (ShowAccessKey && Item.AccessKey is not null)
+{
+    var index = Item.AccessKeyIndex;
+    @Item.Label[..index]<span class="access-key">@Item.Label[index]</span>@Item.Label[(index + 1)..]
+}
+else
+{
+    @Item.Label
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public MenuItem Item { get; set; } = null!;
+
+    [Parameter]
+    public bool ShowAccessKey { get; set; }
+}

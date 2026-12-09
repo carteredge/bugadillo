@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Logging;
+using Bugadillo.App.Hosting;
 using Bugadillo.Core.Configuration;
+using Bugadillo.Core.Dialogs;
+using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Display;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Logging;
@@ -26,7 +29,11 @@ public static class MauiProgram
         var zoomResult = SettingsReader.Read<ZoomSettings>(configurationResult.Configuration, ZoomSettings.SectionName);
         builder.Services.AddSingleton(zoomResult.Settings);
         builder.Services.AddScoped<DocumentZoom>();
+        builder.Services.AddScoped<WindowLayout>();
+        builder.Services.AddScoped<DialogService>();
         builder.Services.AddScoped<ApplicationCommands>();
+        builder.Services.AddSingleton<ISystemClipboard, MauiClipboard>();
+        builder.Services.AddSingleton<IApplicationLifetime, MauiApplicationLifetime>();
 
 #if DEBUG
         builder.Services.AddBlazorWebViewDeveloperTools();

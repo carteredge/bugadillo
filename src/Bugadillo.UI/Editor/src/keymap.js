@@ -2,13 +2,11 @@ import {
     cursorCharLeft, cursorCharRight, cursorDocEnd, cursorDocStart, cursorGroupLeft, cursorGroupRight,
     cursorLineBoundaryBackward, cursorLineBoundaryForward, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
     deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward, indentLess, indentMore,
-    insertNewlineAndIndent, moveLineDown, moveLineUp, redo, selectAll, selectCharLeft, selectCharRight, selectDocEnd,
+    insertNewlineAndIndent, selectCharLeft, selectCharRight, selectDocEnd,
     selectDocStart, selectGroupLeft, selectGroupRight, selectLineBoundaryBackward, selectLineBoundaryForward,
-    selectLineDown, selectLineUp, selectPageDown, selectPageUp, undo,
+    selectLineDown, selectLineUp, selectPageDown, selectPageUp,
 } from "@codemirror/commands";
-import { findNext, findPrevious } from "@codemirror/search";
-import { toggleComment } from "./comments.js";
-import { closeFind, findBarEditedDocument, openFind, openReplace } from "./findPanel.js";
+import { closeFind, findBarEditedDocument } from "./findPanel.js";
 
 // Plain movement and editing keys. These are listed explicitly instead of using CodeMirror's defaultKeymap,
 // which also binds keys the app needs for other things, such as Alt + letter for menus and Ctrl + I.
@@ -35,6 +33,8 @@ const navigationKeymap = [
 ];
 
 const searchScope = "editor search-panel";
+const findBarCommands = new Set(["find", "replace", "findNext", "findPrevious"]);
+const historyCommands = new Set(["undo", "redo"]);
 
 // In the find bar, undo and redo act on the document after a replace, and on the focused field after typing in it.
 // The find bar binding must not prevent the default, or the field's own undo would be blocked too.
@@ -45,32 +45,24 @@ function documentHistory(command) {
     ];
 }
 
-function commandHandlers(dotnet) {
-    return {
-        undo: documentHistory(undo),
-        redo: documentHistory(redo),
-        selectAll: { run: selectAll },
-        toggleComment: { run: toggleComment(dotnet) },
-        moveLinesUp: { run: moveLineUp },
-        moveLinesDown: { run: moveLineDown },
-        find: { run: openFind, scope: searchScope },
-        replace: { run: openReplace, scope: searchScope },
-        findNext: { run: findNext, scope: searchScope },
-        findPrevious: { run: findPrevious, scope: searchScope },
-    };
+function bindingsFor(name, command) {
+    if (historyCommands.has(name)) {
+        return documentHistory(command);
+    }
+
+    return [{ run: command, scope: findBarCommands.has(name) ? searchScope : undefined }];
 }
 
 // The command shortcuts come from the C# shortcut registry, the same list menus take their labels from.
-function commandKeymap(shortcuts, dotnet) {
-    const handlers = commandHandlers(dotnet);
+function commandKeymap(shortcuts, commands) {
     return shortcuts.flatMap(shortcut => {
-        const handler = handlers[shortcut.command];
-        if (!handler) {
+        const command = commands[shortcut.command];
+        if (!command) {
             console.error(`The editor has no handler for the "${shortcut.command}" shortcut.`);
             return [];
         }
 
-        return [handler].flat().flatMap(binding => shortcut.keys.map(key => ({ preventDefault: true, ...binding, key })));
+        return bindingsFor(shortcut.command, command).flatMap(binding => shortcut.keys.map(key => ({ preventDefault: true, ...binding, key })));
     });
 }
 
@@ -78,6 +70,6 @@ export function shortcutLabels(shortcuts) {
     return Object.fromEntries(shortcuts.map(shortcut => [shortcut.command, shortcut.label]));
 }
 
-export function editorKeymap(shortcuts, dotnet) {
-    return [...commandKeymap(shortcuts, dotnet), ...navigationKeymap];
+export function editorKeymap(shortcuts, commands) {
+    return [...commandKeymap(shortcuts, commands), ...navigationKeymap];
 }

@@ -39,4 +39,32 @@ describe("createEditor", () => {
 
         expect(parent.querySelector(".bd-line-select-margin")).not.toBeNull();
     });
+
+    it("runs commands by name after taking focus back", () => {
+        const { editor } = mount("b\na");
+        const focus = vi.spyOn(EditorView.prototype, "focus");
+
+        expect(editor.runCommand("selectAll", null)).toBe(true);
+        expect(editor.runCommand("toggleWordWrap")).toBe(true);
+
+        expect(focus).toHaveBeenCalled();
+        expect(editor.snapshot()).toMatchObject({ selectionFrom: 0, selectionTo: 3, wordWrap: false });
+    });
+
+    it("reports an unknown command", () => {
+        const { editor } = mount("text");
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        expect(editor.runCommand("nothing")).toBe(false);
+        expect(error).toHaveBeenCalledWith(expect.stringContaining("nothing"));
+    });
+
+    it("reports its state for menus", () => {
+        const { editor } = mount("text");
+
+        expect(editor.snapshot()).toEqual({ text: "text", selectionFrom: 0, selectionTo: 0, undoDepth: 0, redoDepth: 0, wordWrap: true });
+        editor.runCommand("selectAll");
+        editor.runCommand("cut");
+        expect(editor.snapshot()).toMatchObject({ text: "", undoDepth: 1 });
+    });
 });

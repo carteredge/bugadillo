@@ -1,8 +1,12 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject EditorSettings Settings
+@inject DialogService Dialogs
+@inject ISystemClipboard Clipboard
+@inject WindowLayout Layout
 
 <div class="markdown-editor @Class" @ref="container"></div>
+<ContextMenu @ref="contextMenu" OnCommand="RunContextMenuCommandAsync" />
 
 @code {
     private const string ModulePath = "./_content/Bugadillo.UI/editor.js";
@@ -11,6 +15,7 @@
     private IJSObjectReference? module;
     private IJSObjectReference? editor;
     private DotNetObjectReference<MarkdownEditor>? selfReference;
+    private ContextMenu? contextMenu;
 
     [Parameter]
     public string? Class { get; set; }
@@ -20,6 +25,16 @@
 
     [Parameter]
     public FootnoteDeletionBehavior FootnoteDeletionBehavior { get; set; } = FootnoteDeletionBehavior.Comment;
+
+    // The project setting clearFormatting.tableCellSeparator, once project settings exist.
+    [Parameter]
+    public TableCellSeparator TableCellSeparator { get; set; } = TableCellSeparator.Space;
+
+    public async Task<bool> RunCommandAsync(string command, object? arguments = null) =>
+        editor is not null && await editor.InvokeAsync<bool>("runCommand", command, arguments);
+
+    public async Task<EditorSnapshot?> SnapshotAsync() =>
+        editor is null ? null : await editor.InvokeAsync<EditorSnapshot>("snapshot");
 
     public async Task<string> GetTextAsync() =>
         editor is null ? InitialText : await editor.InvokeAsync<string>("getText");
@@ -45,12 +60,121 @@
         Footnotes.ReferenceEndForDefinitionAt(text, position);
 
     [JSInvokable]
-    public CommentToggle ToggleComment(string text, int selectionFrom, int selectionTo) =>
+    public SelectionEdit ToggleComment(string text, int selectionFrom, int selectionTo) =>
         HtmlComments.Toggle(text, selectionFrom, selectionTo);
 
     [JSInvokable]
     public IReadOnlyList<string> PreserveCase(string[] matches, string[] replacements) =>
         PreservedCase.Apply(matches, replacements);
+
+    [JSInvokable]
+    public SelectionEdit? Comment(string text, int selectionFrom, int selectionTo) =>
+        HtmlComments.Comment(text, selectionFrom, selectionTo);
+
+    [JSInvokable]
+    public SelectionEdit? Uncomment(string text, int selectionFrom, int selectionTo) =>
+        HtmlComments.Uncomment(text, selectionFrom, selectionTo);
+
+    [JSInvokable]
+    public Task<SelectionEdit?> Sort(string text, int selectionFrom, int selectionTo, bool descending) =>
+        SortAsync(text, selectionFrom, selectionTo, new SortOptions(descending), SortScope.Note);
+
+    [JSInvokable]
+    public Task<SelectionEdit?> SortList(string text, int selectionFrom, int selectionTo, bool descending, int? levels) =>
+        SortAsync(text, selectionFrom, selectionTo, new SortOptions(descending, levels), SortScope.List);
+
+    // A dialog asks how many levels to sort and in which direction.
+    [JSInvokable]
+    public async Task<SelectionEdit?> SortListCustom(string text, int selectionFrom, int selectionTo)
+    {
+        var levelCount = LineSorter.LevelCount(text, selectionFrom, selectionTo, SortScope.List);
+        if (levelCount == 0)
+        {
+            return null;
+        }
+
+        var answer = EditingDialogs.ToCustomSort(await Dialogs.ShowAsync(EditingDialogs.CustomSort(levelCount)));
+        return answer is { } sort
+            ? await SortAsync(text, selectionFrom, selectionTo, new SortOptions(sort.Descending, sort.Levels), SortScope.List)
+            : null;
+    }
+
+    // When the lines span several blocks, not all of them paragraphs, a dialog asks how to sort them.
+    private async Task<SelectionEdit?> SortAsync(string text, int selectionFrom, int selectionTo, SortOptions options, SortScope scope)
+    {
+        if (LineSorter.Plan(text, selectionFrom, selectionTo, scope) is not { } plan)
+        {
+            return null;
+        }
+
+        if (plan.NeedsChoice)
+        {
+            var chosen = EditingDialogs.ToBlockSort(await Dialogs.ShowAsync(EditingDialogs.SortBlocks(plan.ContentKinds)), options);
+            if (chosen is null)
+            {
+                return null;
+            }
+
+            options = chosen;
+        }
+
+        return LineSorter.Sort(text, selectionFrom, selectionTo, options, scope);
+    }
+
+    // Right-click, the Menu key, or Shift + F10 in the editor. The menu reflects the editor at that moment.
+    [JSInvokable]
+    public async Task OpenContextMenu(double left, double top, bool fromKeyboard)
+    {
+        if (contextMenu is null || await SnapshotAsync() is not { } snapshot)
+        {
+            return;
+        }
+
+        var state = EditorState.From(snapshot, isPreview: false);
+        contextMenu.Open(ContextMenus.Editor(state.IsInList), left, top, fromKeyboard, item => CommandAvailability.IsEnabled(item, state, Layout));
+    }
+
+    private Task RunContextMenuCommandAsync(string command) => RunCommandAsync(command);
+
+    [JSInvokable]
+    public SelectionEdit AddBlockquote(string text, int selectionFrom, int selectionTo) =>
+        Blockquotes.Add(text, selectionFrom, selectionTo);
+
+    // Footnote references in the section are kept, removed, or inlined as the user chooses in a dialog.
+    [JSInvokable]
+    public async Task<SelectionEdit?> ClearFormatting(string text, int selectionFrom, int selectionTo)
+    {
+        var footnotes = FootnoteClearing.Keep;
+        if (Core.Markdown.ClearFormatting.HasFootnoteReferences(text, selectionFrom, selectionTo))
+        {
+            var answer = EditingDialogs.ToFootnoteClearing(await Dialogs.ShowAsync(EditingDialogs.FootnotesInSelection));
+            if (answer is null)
+            {
+                return null;
+            }
+
+            footnotes = answer.Value;
+        }
+
+        return Core.Markdown.ClearFormatting.Clear(text, selectionFrom, selectionTo, footnotes, TableCellSeparator);
+    }
+
+    // Without a size (from the Insert menu), a dialog asks for one.
+    [JSInvokable]
+    public async Task<SelectionEdit?> InsertTable(string text, int selectionFrom, int selectionTo, int? rows, int? columns)
+    {
+        var size = rows is { } givenRows && columns is { } givenColumns
+            ? (givenRows, givenColumns)
+            : EditingDialogs.ToTableSize(await Dialogs.ShowAsync(EditingDialogs.InsertTable(Settings.TableSizeLimit)));
+
+        return size is { } table ? MarkdownTables.Insert(text, selectionTo, table.Item1, table.Item2) : null;
+    }
+
+    [JSInvokable]
+    public Task<string?> GetClipboardText() => Clipboard.GetTextAsync();
+
+    [JSInvokable]
+    public Task SetClipboardText(string text) => Clipboard.SetTextAsync(text);
 
     public async Task RemeasureAsync()
     {

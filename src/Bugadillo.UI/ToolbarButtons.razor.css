@@ -1,0 +1,41 @@
+.toolbar-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+}
+
+.toolbar-entry {
+    position: relative;
+}
+
+.toolbar-button {
+    display: flex;
+    align-items: center;
+    gap: 0.1rem;
+    font: inherit;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 0.2rem 0.35rem;
+    cursor: pointer;
+}
+
+.toolbar-button:hover:not(:disabled) {
+    background: var(--control-hover);
+}
+
+.toolbar-button[aria-pressed="true"] {
+    background: var(--control-hover);
+    border-color: var(--border);
+}
+
+.toolbar-button:disabled {
+    color: var(--muted-text);
+    cursor: default;
+}
+
+.toolbar-button ::deep .dropdown-arrow {
+    width: 0.8em;
+    height: 0.8em;
+}

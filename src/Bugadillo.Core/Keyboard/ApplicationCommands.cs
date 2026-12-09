@@ -1,8 +1,10 @@
 using Bugadillo.Core.Display;
+using Bugadillo.Core.Hosting;
 
 namespace Bugadillo.Core.Keyboard;
 
-public sealed class ApplicationCommands(DocumentZoom zoom)
+// Commands that act on the window rather than on a document.
+public sealed class ApplicationCommands(DocumentZoom zoom, WindowLayout layout, IApplicationLifetime lifetime)
 {
     public bool Run(string command)
     {
@@ -16,6 +18,12 @@ public sealed class ApplicationCommands(DocumentZoom zoom)
                 return true;
             case Commands.ZoomReset:
                 zoom.Reset();
+                return true;
+            case Commands.ToggleStatusBar:
+                layout.ToggleStatusBar();
+                return true;
+            case Commands.Exit:
+                lifetime.Exit();
                 return true;
             default:
                 return false;

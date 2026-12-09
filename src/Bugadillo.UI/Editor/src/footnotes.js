@@ -68,7 +68,7 @@ async function applyEdit(view, dotnet, method, ...args) {
     }
 }
 
-async function insertFootnote(view, dotnet, start, end) {
+export async function insertFootnote(view, dotnet, start, end) {
     const doc = view.state.doc;
     const insertion = await dotnet.invokeMethodAsync("InsertFootnote", doc.toString(), start, end);
     if (insertion && view.state.doc === doc) {

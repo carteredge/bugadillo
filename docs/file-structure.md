@@ -109,6 +109,9 @@ saving:                              # Project overrides of program settings. Om
 footnotes:
   onDelete: comment                  # comment | delete | nothing (see the README)
 
+clearFormatting:
+  tableCellSeparator: space          # space | tab: how Clear Formatting separates a table's cells (see the README)
+
 preview:
   keepFootnotesBeforePageBreaks: true  # Only used when exports.footnotePlacement is page (see the README)
 

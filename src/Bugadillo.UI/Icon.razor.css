@@ -1,0 +1,10 @@
+/* The SVG is used as a mask over the text color, so icons follow the theme. */
+.icon {
+    display: inline-block;
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
+    background-color: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+}

@@ -38,6 +38,8 @@ public sealed class SettingsReaderTests
             ["Editor:FindMatchCountLimit"] = "500",
             ["Editor:DragThresholdPixels"] = "8",
             ["Editor:DragScrollMarginPixels"] = "30",
+            ["Editor:TablePickerSize"] = "6",
+            ["Editor:TableSizeLimit"] = "50",
         });
 
         var result = SettingsReader.Read<EditorSettings>(configuration, EditorSettings.SectionName);
@@ -46,6 +48,8 @@ public sealed class SettingsReaderTests
         Assert.Equal(500, result.Settings.FindMatchCountLimit);
         Assert.Equal(8, result.Settings.DragThresholdPixels);
         Assert.Equal(30, result.Settings.DragScrollMarginPixels);
+        Assert.Equal(6, result.Settings.TablePickerSize);
+        Assert.Equal(50, result.Settings.TableSizeLimit);
     }
 
     [Fact]

@@ -1,29 +1,29 @@
-@using System.Globalization
 @implements IDisposable
 @inject MarkdownRenderer Renderer
 @inject DocumentZoom Zoom
 
 <div class="document-pane">
-    <div class="document-header">
-        <button type="button" class="mode-toggle" aria-pressed="@isPreview" @onclick="ToggleModeAsync">
-            @(isPreview ? "Edit" : "Preview")
-        </button>
-    </div>
     <div class="document-body" style="--document-zoom: @Zoom.Scale.ToString(CultureInfo.InvariantCulture)">
-        <MarkdownEditor @ref="editor" Class="@(isPreview ? "hidden" : null)" />
-        @if (isPreview)
+        <MarkdownEditor @ref="editor" Class="@(IsPreview ? "hidden" : null)" />
+        @if (IsPreview)
         {
-            <article class="preview">@((MarkupString)previewHtml)</article>
+            <article class="preview" tabindex="-1" @ref="preview">@((MarkupString)previewHtml)</article>
         }
     </div>
 </div>
 
 @code {
     private MarkdownEditor? editor;
-    private bool isPreview;
+    private ElementReference preview;
     private bool focusEditorAfterRender;
+    private bool focusPreviewAfterRender;
     private bool remeasureEditorAfterRender;
     private string previewHtml = string.Empty;
+
+    public bool IsPreview { get; private set; }
+
+    [Parameter]
+    public EventCallback OnModeChanged { get; set; }
 
     protected override void OnInitialized() => Zoom.Changed += OnZoomChanged;
 
@@ -33,23 +33,44 @@
         InvokeAsync(StateHasChanged);
     }
 
-    private async Task ToggleModeAsync()
+    public async Task TogglePreviewAsync()
     {
         if (editor is null)
         {
             return;
         }
 
-        if (isPreview)
+        if (IsPreview)
         {
-            isPreview = false;
+            IsPreview = false;
             focusEditorAfterRender = true;
             remeasureEditorAfterRender = true;
-            return;
+        }
+        else
+        {
+            previewHtml = Renderer.RenderHtml(await editor.GetTextAsync());
+            IsPreview = true;
+            focusPreviewAfterRender = true;
         }
 
-        previewHtml = Renderer.RenderHtml(await editor.GetTextAsync());
-        isPreview = true;
+        StateHasChanged();
+        await OnModeChanged.InvokeAsync();
+    }
+
+    public async Task RunEditorCommandAsync(string command, object? arguments = null)
+    {
+        if (editor is not null && !IsPreview)
+        {
+            await editor.RunCommandAsync(command, arguments);
+        }
+    }
+
+    public async Task<EditorState> GetEditorStateAsync()
+    {
+        var snapshot = editor is null ? null : await editor.SnapshotAsync();
+        return snapshot is null
+            ? EditorState.Unavailable with { IsPreview = IsPreview }
+            : EditorState.From(snapshot, IsPreview);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -69,6 +90,12 @@
         {
             focusEditorAfterRender = false;
             await editor.FocusAsync();
+        }
+
+        if (focusPreviewAfterRender && IsPreview)
+        {
+            focusPreviewAfterRender = false;
+            await preview.FocusAsync();
         }
     }
 

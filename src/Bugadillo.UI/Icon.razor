@@ -1,0 +1,9 @@
+<span class="icon @Class" aria-hidden="true" style="--icon: url('/_content/Bugadillo.UI/icons/@(Name).svg')"></span>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Class { get; set; }
+}

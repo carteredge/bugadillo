@@ -2,8 +2,6 @@ using System.Text;
 
 namespace Bugadillo.Core.Markdown;
 
-public sealed record CommentToggle(TextEdit Edit, int SelectionFrom, int SelectionTo);
-
 public static class HtmlComments
 {
     public const string Open = "<!--";
@@ -36,28 +34,41 @@ public static class HtmlComments
         return comments;
     }
 
-    public static CommentToggle Toggle(string text, int selectionFrom, int selectionTo)
-    {
-        var section = selectionFrom == selectionTo ? LineContentAt(text, selectionFrom) : new TextRange(selectionFrom, selectionTo);
-        var comments = Find(text);
+    public static SelectionEdit Toggle(string text, int selectionFrom, int selectionTo) =>
+        Uncomment(text, selectionFrom, selectionTo) ?? Comment(text, selectionFrom, selectionTo)!;
 
-        var enclosing = comments.FirstOrDefault(comment => comment.Start <= section.Start && section.End <= comment.End);
-        if (enclosing != default)
+    // Null when the section is already entirely inside one comment.
+    public static SelectionEdit? Comment(string text, int selectionFrom, int selectionTo)
+    {
+        var section = TextLines.SelectionOrLineContent(text, selectionFrom, selectionTo);
+        var comments = Find(text);
+        if (Enclosing(comments, section) is not null)
         {
-            return Uncomment(text, enclosing, section, selectionFrom, selectionTo);
+            return null;
         }
 
         if (section.Start == section.End)
         {
             var insertion = new TextEdit(section.Start, section.Start, EmptyComment);
             var cursor = section.Start + PaddedOpen.Length;
-            return new CommentToggle(insertion, cursor, cursor);
+            return new SelectionEdit(insertion, cursor, cursor);
         }
 
-        return Comment(text, ExtendOverPartialComments(section, comments), comments, selectionFrom, selectionTo);
+        return CommentSection(text, ExtendOverPartialComments(section, comments), comments, selectionFrom, selectionTo);
     }
 
-    private static CommentToggle Uncomment(string text, TextRange comment, TextRange section, int selectionFrom, int selectionTo)
+    // Null unless the section is entirely inside one comment.
+    public static SelectionEdit? Uncomment(string text, int selectionFrom, int selectionTo)
+    {
+        var section = TextLines.SelectionOrLineContent(text, selectionFrom, selectionTo);
+        var enclosing = Enclosing(Find(text), section);
+        return enclosing is { } comment ? UncommentSection(text, comment, section, selectionFrom, selectionTo) : null;
+    }
+
+    private static TextRange? Enclosing(IReadOnlyList<TextRange> comments, TextRange section) =>
+        comments.Where(comment => comment.Start <= section.Start && section.End <= comment.End).Select(comment => (TextRange?)comment).FirstOrDefault();
+
+    private static SelectionEdit UncommentSection(string text, TextRange comment, TextRange section, int selectionFrom, int selectionTo)
     {
         var content = ContentOf(text, comment);
         var uncommented = section.Start == section.End ? content : ClampTo(section, content);
@@ -67,7 +78,7 @@ public static class HtmlComments
         var edit = new TextEdit(comment.Start, comment.End, before + text[uncommented.Start..uncommented.End] + after);
 
         int Map(int position) => comment.Start + before.Length + Math.Clamp(position, uncommented.Start, uncommented.End) - uncommented.Start;
-        return new CommentToggle(edit, Map(selectionFrom), Map(selectionTo));
+        return new SelectionEdit(edit, Map(selectionFrom), Map(selectionTo));
     }
 
     private static TextRange ClampTo(TextRange range, TextRange bounds)
@@ -101,7 +112,7 @@ public static class HtmlComments
         return remainder[..^remainderText.Length] + PaddedOpen + remainderText + text[content.End..comment.End];
     }
 
-    private static CommentToggle Comment(string text, TextRange section, IReadOnlyList<TextRange> comments, int selectionFrom, int selectionTo)
+    private static SelectionEdit CommentSection(string text, TextRange section, IReadOnlyList<TextRange> comments, int selectionFrom, int selectionTo)
     {
         var removedDelimiters = comments
             .Where(comment => section.Start <= comment.Start && comment.End <= section.End)
@@ -123,7 +134,7 @@ public static class HtmlComments
             return clamped - removedBefore + PaddedOpen.Length;
         }
 
-        return new CommentToggle(edit, Map(selectionFrom), Map(selectionTo));
+        return new SelectionEdit(edit, Map(selectionFrom), Map(selectionTo));
     }
 
     // HTML comments can't nest, so a comment that straddles the section's edge is taken in whole.
@@ -175,29 +186,5 @@ public static class HtmlComments
         {
             yield return new TextRange(content.End, comment.End);
         }
-    }
-
-    private static TextRange LineContentAt(string text, int position)
-    {
-        var lineStart = position == 0 ? 0 : text.LastIndexOf('\n', position - 1) + 1;
-        var lineEnd = text.IndexOf('\n', position);
-        if (lineEnd < 0)
-        {
-            lineEnd = text.Length;
-        }
-
-        var start = lineStart;
-        while (start < lineEnd && char.IsWhiteSpace(text[start]))
-        {
-            start++;
-        }
-
-        var end = lineEnd;
-        while (end > start && char.IsWhiteSpace(text[end - 1]))
-        {
-            end--;
-        }
-
-        return start == end ? new TextRange(position, position) : new TextRange(start, end);
     }
 }

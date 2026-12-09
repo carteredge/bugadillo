@@ -1,0 +1,144 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="context-menu"
+     style="left: @Pixels(x); top: @Pixels(y)" role="presentation" @ref="root">
+    @if (navigator is { IsMenuOpen: true })
+    {
+        <MenuList Items="menu.Items" Depth="1" PathPrefix="0" Navigator="navigator" IsEnabled="isEnabled"
+                  CheckedState="NoCheckedState" ShowAccessKeys="navigator.ShowAccessKeys"
+                  OnHover="HoverItem" OnChoose="ChooseAsync" />
+    }
+</div>
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/menus.js";
+
+    private MenuItem menu = MenuItem.Submenu("");
+    private MenuNavigator? navigator;
+    private Func<MenuItem, bool> isEnabled = _ => false;
+    private double x;
+    private double y;
+    private ElementReference root;
+    private IJSObjectReference? module;
+    private IJSObjectReference? registration;
+    private DotNetObjectReference<ContextMenu>? selfReference;
+    private bool focusAfterRender;
+
+    [Parameter]
+    public EventCallback<string> OnCommand { get; set; }
+
+    public bool IsOpen => navigator?.IsMenuOpen == true;
+
+    // Opens the menu's items at a point in the window. Opened from the keyboard, the first item is highlighted
+    // and access keys are underlined, as in Windows.
+    public void Open(MenuItem contextMenu, double left, double top, bool fromKeyboard, Func<MenuItem, bool> enabled)
+    {
+        menu = contextMenu;
+        isEnabled = enabled;
+        x = left;
+        y = top;
+        navigator = new MenuNavigator([contextMenu], enabled, isContextMenu: true);
+        navigator.Activate(showAccessKeys: fromKeyboard);
+        navigator.OpenMenu(0, highlightFirst: fromKeyboard);
+        focusAfterRender = true;
+        StateHasChanged();
+    }
+
+    private static bool? NoCheckedState(MenuItem item) => null;
+
+    private static string Pixels(double value) => $"{value.ToString(CultureInfo.InvariantCulture)}px";
+
+    [JSInvokable]
+    public Task HandleKey(string key) => navigator is null ? Task.CompletedTask : ApplyAsync(navigator.HandleKey(key));
+
+    [JSInvokable]
+    public void CloseFromOutside()
+    {
+        if (navigator is { IsActive: true })
+        {
+            navigator.Deactivate();
+            StateHasChanged();
+        }
+    }
+
+    private void HoverItem((int Depth, int Index) item)
+    {
+        navigator!.HoverItem(item.Depth, item.Index);
+        focusAfterRender = true;
+    }
+
+    private Task ChooseAsync((int Depth, int Index) item) => ApplyAsync(navigator!.Choose(item.Depth, item.Index));
+
+    private async Task ApplyAsync(MenuResult result)
+    {
+        switch (result.Kind)
+        {
+            case MenuResultKind.Run:
+                await RestoreFocusAsync();
+                StateHasChanged();
+                await OnCommand.InvokeAsync(result.Item!.Command!);
+                break;
+            case MenuResultKind.Closed:
+                await RestoreFocusAsync();
+                StateHasChanged();
+                break;
+            case MenuResultKind.Handled:
+                focusAfterRender = true;
+                StateHasChanged();
+                break;
+        }
+    }
+
+    private async Task RestoreFocusAsync()
+    {
+        if (registration is not null)
+        {
+            await registration.InvokeVoidAsync("restoreFocus");
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfReference = DotNetObjectReference.Create(this);
+            module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            registration = await module.InvokeAsync<IJSObjectReference>("registerContextMenu", selfReference, root);
+        }
+
+        if (IsOpen && module is not null)
+        {
+            await module.InvokeVoidAsync("keepMenusInView", root);
+        }
+
+        if (focusAfterRender && IsOpen && registration is not null)
+        {
+            focusAfterRender = false;
+            await registration.InvokeVoidAsync("focus", MenuList.FocusSelector(navigator!.Path));
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (registration is not null)
+            {
+                await registration.InvokeVoidAsync("dispose");
+                await registration.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

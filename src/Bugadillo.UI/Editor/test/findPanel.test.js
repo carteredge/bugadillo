@@ -4,12 +4,13 @@ import { keymap } from "@codemirror/view";
 import { SearchQuery, getSearchQuery, searchPanelOpen, setSearchQuery } from "@codemirror/search";
 import { closeFind, findBarEditedDocument, findPanel, openFind, openReplace } from "../src/findPanel.js";
 import { editorKeymap } from "../src/keymap.js";
+import { editorCommands } from "../src/commands.js";
 import { createView, fakeDotnet, key, select, settle, shortcuts } from "./helpers.js";
 
 const labels = { findNext: "F3", findPrevious: "Shift+F3" };
 
 function findView(doc, { limit = 1000, dotnet = fakeDotnet() } = {}) {
-    return createView(doc, [history(), findPanel(labels, dotnet, limit), keymap.of(editorKeymap(shortcuts, dotnet))]);
+    return createView(doc, [history(), findPanel(labels, dotnet, limit), keymap.of(editorKeymap(shortcuts, editorCommands(dotnet)))]);
 }
 
 const field = (view, label) => view.dom.querySelector(`input[aria-label="${label}"]`);

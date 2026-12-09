@@ -1,0 +1,9 @@
+/* A zero-size anchor at the pointer; the menu inside opens below and to the right of it. The font size is reset
+   because the editor's menu sits inside the document, whose text follows the document zoom. */
+.context-menu {
+    position: fixed;
+    z-index: 100;
+    width: 0;
+    height: 0;
+    font-size: 1rem;
+}

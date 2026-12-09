@@ -10,7 +10,9 @@
     "FootnoteCleanupDelayMilliseconds": 1000,
     "FindMatchCountLimit": 10000,
     "DragThresholdPixels": 4,
-    "DragScrollMarginPixels": 24
+    "DragScrollMarginPixels": 24,
+    "TablePickerSize": 8,
+    "TableSizeLimit": 100
   },
   "Zoom": {
     "MinimumPercent": 50,

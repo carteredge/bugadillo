@@ -1,0 +1,204 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject WindowLayout Layout
+
+<div class="menu-bar @(navigator.ShowAccessKeys ? "show-access-keys" : null)" role="menubar" aria-label="Main menu" @ref="root">
+    @for (var index = 0; index < MenuBar.Menus.Count; index++)
+    {
+        var menuIndex = index;
+        var menu = MenuBar.Menus[menuIndex];
+        var isOpen = navigator.IsMenuOpen && navigator.Path[0] == menuIndex;
+
+        <div class="menu-bar-entry">
+            <button type="button"
+                    class="menu-bar-item @(isOpen ? "open" : null) @(navigator.FocusedMenu == menuIndex ? "focused" : null)"
+                    role="menuitem"
+                    tabindex="-1"
+                    aria-haspopup="menu"
+                    aria-expanded="@(isOpen ? "true" : "false")"
+                    data-menu-path="@menuIndex"
+                    @onclick="() => ToggleMenuAsync(menuIndex)"
+                    @onmouseenter="() => HoverMenu(menuIndex)">
+                <MenuLabel Item="menu" ShowAccessKey="navigator.ShowAccessKeys" />
+            </button>
+            @if (isOpen)
+            {
+                <MenuList Items="menu.Items" Depth="1" PathPrefix="@menuIndex.ToString(CultureInfo.InvariantCulture)" Navigator="navigator"
+                          IsEnabled="IsEnabled" CheckedState="CheckedState" ShowAccessKeys="navigator.ShowAccessKeys"
+                          OnHover="HoverItem" OnChoose="ChooseAsync" />
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/menus.js";
+
+    private MenuNavigator navigator = null!;
+    private EditorState editorState = EditorState.Unavailable;
+    private ElementReference root;
+    private IJSObjectReference? module;
+    private IJSObjectReference? registration;
+    private DotNetObjectReference<AppMenuBar>? selfReference;
+    private bool focusAfterRender;
+
+    [Parameter]
+    public EventCallback<string> OnCommand { get; set; }
+
+    // Asked each time the menus open, so items reflect the editor at that moment.
+    [Parameter]
+    public Func<Task<EditorState>> GetEditorState { get; set; } = () => Task.FromResult(EditorState.Unavailable);
+
+    protected override void OnInitialized()
+    {
+        navigator = new MenuNavigator(MenuBar.Menus, IsEnabled);
+        Layout.Changed += OnLayoutChanged;
+    }
+
+    private bool IsEnabled(MenuItem item) => CommandAvailability.IsEnabled(item, editorState, Layout);
+
+    private bool? CheckedState(MenuItem item) =>
+        item.Command is null ? null : CommandAvailability.For(item.Command, editorState, Layout).Checked;
+
+    [JSInvokable]
+    public async Task ToggleKeyboardAccess()
+    {
+        if (navigator.IsActive)
+        {
+            navigator.Deactivate();
+            await RestoreFocusAsync();
+        }
+        else
+        {
+            editorState = await GetEditorState();
+            navigator.Activate(showAccessKeys: true);
+            focusAfterRender = true;
+        }
+
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task OpenByAccessKey(string key)
+    {
+        editorState = await GetEditorState();
+        if (key.Length == 1 && navigator.OpenByAccessKey(key[0]))
+        {
+            focusAfterRender = true;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public Task HandleKey(string key) => ApplyAsync(navigator.HandleKey(key));
+
+    [JSInvokable]
+    public void CloseFromOutside()
+    {
+        if (navigator.IsActive)
+        {
+            navigator.Deactivate();
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleMenuAsync(int menu)
+    {
+        if (!(navigator.IsMenuOpen && navigator.Path[0] == menu))
+        {
+            editorState = await GetEditorState();
+        }
+
+        await ApplyAsync(navigator.ToggleMenu(menu));
+    }
+
+    private void HoverMenu(int menu)
+    {
+        navigator.HoverMenu(menu);
+        focusAfterRender = navigator.IsMenuOpen;
+    }
+
+    private void HoverItem((int Depth, int Index) item)
+    {
+        navigator.HoverItem(item.Depth, item.Index);
+        focusAfterRender = true;
+    }
+
+    private Task ChooseAsync((int Depth, int Index) item) => ApplyAsync(navigator.Choose(item.Depth, item.Index));
+
+    private async Task ApplyAsync(MenuResult result)
+    {
+        switch (result.Kind)
+        {
+            case MenuResultKind.Run:
+                await RestoreFocusAsync();
+                StateHasChanged();
+                await OnCommand.InvokeAsync(result.Item!.Command!);
+                break;
+            case MenuResultKind.Closed:
+                await RestoreFocusAsync();
+                StateHasChanged();
+                break;
+            case MenuResultKind.Handled:
+                focusAfterRender = true;
+                StateHasChanged();
+                break;
+        }
+    }
+
+    private async Task RestoreFocusAsync()
+    {
+        if (registration is not null)
+        {
+            await registration.InvokeVoidAsync("restoreFocus");
+        }
+    }
+
+    private void OnLayoutChanged() => InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfReference = DotNetObjectReference.Create(this);
+            module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            var accessKeys = MenuBar.Menus.Select(menu => menu.AccessKey.ToString()).ToArray();
+            registration = await module.InvokeAsync<IJSObjectReference>("registerMenuBar", selfReference, root, accessKeys);
+        }
+
+        if (navigator.IsMenuOpen && module is not null)
+        {
+            await module.InvokeVoidAsync("keepMenusInView", root);
+        }
+
+        if (focusAfterRender && navigator.IsActive && registration is not null)
+        {
+            focusAfterRender = false;
+            await registration.InvokeVoidAsync("focus", MenuList.FocusSelector(navigator.Path));
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Layout.Changed -= OnLayoutChanged;
+        try
+        {
+            if (registration is not null)
+            {
+                await registration.InvokeVoidAsync("dispose");
+                await registration.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

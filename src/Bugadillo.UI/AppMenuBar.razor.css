@@ -1,0 +1,31 @@
+.menu-bar {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+}
+
+.menu-bar-entry {
+    position: relative;
+}
+
+.menu-bar-item {
+    height: 100%;
+    font: inherit;
+    color: var(--text);
+    background: transparent;
+    border: none;
+    padding: 0 0.6rem;
+    cursor: default;
+}
+
+.menu-bar-item:hover,
+.menu-bar-item.open,
+.menu-bar-item:focus-visible,
+.show-access-keys .menu-bar-item.focused {
+    background: var(--control-hover);
+    outline: none;
+}
+
+::deep .access-key {
+    text-decoration: underline;
+}

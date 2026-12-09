@@ -1,0 +1,72 @@
+@inject WindowLayout Layout
+@inject EditorSettings Settings
+
+<div class="toolbar-buttons" role="toolbar" aria-label="Note tools">
+    @foreach (var button in Toolbar.Buttons)
+    {
+        var current = button;
+        var status = Status(current);
+        var hasDropdown = current.Kind is ToolbarButtonKind.Menu or ToolbarButtonKind.TablePicker;
+
+        <div class="toolbar-entry">
+            @if (current.Kind == ToolbarButtonKind.TablePicker)
+            {
+                <button type="button" class="toolbar-button" title="@Title(current)" aria-label="@current.Tooltip" disabled="@(!status.Enabled)"
+                        aria-haspopup="dialog" aria-expanded="@(tablePickerOpen ? "true" : "false")" @ref="tableButton" @onclick="OpenTablePicker">
+                    <Icon Name="@current.Icon" />
+                    <Icon Name="chevron-down" Class="dropdown-arrow" />
+                </button>
+                @if (tablePickerOpen)
+                {
+                    <TablePicker Size="Settings.TablePickerSize" OnPick="PickTableAsync" OnCancel="CloseTablePickerAsync" />
+                }
+            }
+            else
+            {
+                <button type="button" class="toolbar-button" title="@Title(current)" aria-label="@current.Tooltip" disabled="@(!status.Enabled)"
+                        aria-pressed="@(status.Checked is { } pressed ? (pressed ? "true" : "false") : null)"
+                        aria-haspopup="@(hasDropdown ? "menu" : null)"
+                        @onclick="() => OnCommand.InvokeAsync(new CommandRequest(current.Command!))">
+                    <Icon Name="@current.Icon" />
+                    @if (hasDropdown)
+                    {
+                        <Icon Name="chevron-down" Class="dropdown-arrow" />
+                    }
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private ElementReference tableButton;
+    private bool tablePickerOpen;
+
+    [Parameter]
+    public bool IsPreview { get; set; }
+
+    [Parameter]
+    public EventCallback<CommandRequest> OnCommand { get; set; }
+
+    private CommandStatus Status(ToolbarButton button) =>
+        button.IsPlaceholder
+            ? new CommandStatus(false)
+            : CommandAvailability.For(button.Command!, EditorState.Unavailable with { IsPreview = IsPreview }, Layout);
+
+    private static string Title(ToolbarButton button) =>
+        button.IsPlaceholder ? $"{button.Tooltip} ({MenuList.NotAvailableYet.ToLowerInvariant()})" : button.Tooltip;
+
+    private void OpenTablePicker() => tablePickerOpen = !tablePickerOpen;
+
+    private async Task PickTableAsync(TableSize size)
+    {
+        tablePickerOpen = false;
+        await OnCommand.InvokeAsync(new CommandRequest(Commands.InsertTable, size));
+    }
+
+    private async Task CloseTablePickerAsync()
+    {
+        tablePickerOpen = false;
+        await tableButton.FocusAsync();
+    }
+}

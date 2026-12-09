@@ -18,6 +18,23 @@ public static class Commands
     public const string ZoomIn = "zoomIn";
     public const string ZoomOut = "zoomOut";
     public const string ZoomReset = "zoomReset";
+    public const string Comment = "comment";
+    public const string Uncomment = "uncomment";
+    public const string ClearFormatting = "clearFormatting";
+    public const string SortAscending = "sortAscending";
+    public const string SortDescending = "sortDescending";
+    public const string SortListShallowAscending = "sortListShallowAscending";
+    public const string SortListShallowDescending = "sortListShallowDescending";
+    public const string SortListDeepAscending = "sortListDeepAscending";
+    public const string SortListDeepDescending = "sortListDeepDescending";
+    public const string SortListCustom = "sortListCustom";
+    public const string InsertTable = "insertTable";
+    public const string InsertFootnote = "insertFootnote";
+    public const string InsertBlockquote = "insertBlockquote";
+    public const string TogglePreview = "togglePreview";
+    public const string ToggleWordWrap = "toggleWordWrap";
+    public const string ToggleStatusBar = "toggleStatusBar";
+    public const string Exit = "exit";
 }
 
 public sealed record ShortcutBinding(string Command, IReadOnlyList<string> Keys, string Label);

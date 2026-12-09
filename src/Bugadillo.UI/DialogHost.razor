@@ -1,0 +1,201 @@
+@implements IAsyncDisposable
+@inject DialogService Dialogs
+@inject IJSRuntime JS
+
+@if (Dialogs.Current is { } request)
+{
+    <div class="dialog-backdrop"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"
+         aria-describedby="@(request.Message is null ? null : "dialog-message")" @ref="element" @onkeydown="KeyDown">
+        <div class="dialog-header">
+            <h2 id="dialog-title" class="dialog-title">@request.Title</h2>
+            @if (request.Layout == DialogLayout.Links)
+            {
+                <button type="button" class="dialog-close" aria-label="Close" title="Close" @onclick="Dialogs.Cancel"
+                        @onfocus="() => buttonHasFocus = true" @onblur="() => buttonHasFocus = false">
+                    <Icon Name="x" />
+                </button>
+            }
+        </div>
+        @if (request.Message is not null)
+        {
+            <p id="dialog-message" class="dialog-message">@request.Message</p>
+        }
+        @foreach (var field in request.NumberFields)
+        {
+            var fieldId = field.Id;
+            <label class="dialog-field">
+                <span>@field.Label</span>
+                <input type="number" min="@field.Minimum" max="@field.Maximum" value="@values[fieldId]"
+                       @onchange="args => SetValue(fieldId, args.Value)" />
+            </label>
+        }
+        @if (request.CheckboxFields.Count > 0)
+        {
+            <div class="dialog-checkboxes" @ref="checkboxRow">
+                @foreach (var checkbox in request.CheckboxFields)
+                {
+                    var checkboxId = checkbox.Id;
+                    <label class="dialog-checkbox">
+                        <input type="checkbox" checked="@checks[checkboxId]" @onchange="args => checks[checkboxId] = args.Value is true" />
+                        <span>@checkbox.Label</span>
+                    </label>
+                }
+            </div>
+        }
+        <div class="@(request.Layout == DialogLayout.Links ? "dialog-links" : "dialog-buttons")">
+            @foreach (var choice in request.Choices)
+            {
+                var choiceId = choice.Id;
+                <button type="button" class="@ChoiceClass(request, choice)" @onclick="() => Choose(choiceId)"
+                        @onfocus="() => buttonHasFocus = true" @onblur="() => buttonHasFocus = false">@choice.Label</button>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private const string FocusModulePath = "./_content/Bugadillo.UI/focus.js";
+    private const string LayoutModulePath = "./_content/Bugadillo.UI/layout.js";
+    private const string FirstFocusSelector = "input, .dialog-button.default, .dialog-button, .dialog-link";
+
+    private readonly Dictionary<string, int> values = [];
+    private readonly Dictionary<string, bool> checks = [];
+    private ElementReference element;
+    private ElementReference checkboxRow;
+    private IJSObjectReference? focusModule;
+    private IJSObjectReference? layoutModule;
+    private IJSObjectReference? capturedFocus;
+    private IJSObjectReference? checkboxRowFit;
+    private DialogRequest? shown;
+    private bool focusAfterRender;
+    private bool buttonHasFocus;
+
+    private static string ChoiceClass(DialogRequest request, DialogChoice choice) => request.Layout switch
+    {
+        DialogLayout.Links => "dialog-link",
+        _ => choice.IsDefault ? "dialog-button default" : "dialog-button",
+    };
+
+    protected override void OnInitialized() => Dialogs.Changed += OnDialogsChanged;
+
+    private void OnDialogsChanged() => InvokeAsync(UpdateAsync);
+
+    private async Task UpdateAsync()
+    {
+        if (Dialogs.Current is { } request && !ReferenceEquals(request, shown))
+        {
+            shown = request;
+            buttonHasFocus = false;
+            await StopFittingCheckboxRowAsync();
+            values.Clear();
+            foreach (var field in request.NumberFields)
+            {
+                values[field.Id] = field.Value;
+            }
+
+            checks.Clear();
+            foreach (var checkbox in request.CheckboxFields)
+            {
+                checks[checkbox.Id] = checkbox.IsChecked;
+            }
+
+            focusModule ??= await JS.InvokeAsync<IJSObjectReference>("import", FocusModulePath);
+            capturedFocus = await focusModule.InvokeAsync<IJSObjectReference>("captureFocus");
+            focusAfterRender = true;
+        }
+        else if (Dialogs.Current is null && shown is not null)
+        {
+            shown = null;
+            await StopFittingCheckboxRowAsync();
+            await RestoreFocusAsync();
+        }
+
+        StateHasChanged();
+    }
+
+    private void SetValue(string fieldId, object? value)
+    {
+        if (int.TryParse(value?.ToString(), out var number))
+        {
+            values[fieldId] = number;
+        }
+    }
+
+    private void Choose(string choiceId) => Dialogs.Complete(choiceId, values, checks);
+
+    // Enter on a focused button is left to the button's own click; answering here too would pick the default first.
+    private void KeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            Dialogs.Cancel();
+        }
+        else if (args.Key == "Enter" && !buttonHasFocus && Dialogs.Current?.Choices.FirstOrDefault(choice => choice.IsDefault) is { } choice)
+        {
+            Choose(choice.Id);
+        }
+    }
+
+    private async Task StopFittingCheckboxRowAsync()
+    {
+        if (checkboxRowFit is not null)
+        {
+            await checkboxRowFit.InvokeVoidAsync("dispose");
+            await checkboxRowFit.DisposeAsync();
+            checkboxRowFit = null;
+        }
+    }
+
+    private async Task RestoreFocusAsync()
+    {
+        if (capturedFocus is not null)
+        {
+            await capturedFocus.InvokeVoidAsync("restore");
+            await capturedFocus.DisposeAsync();
+            capturedFocus = null;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusAfterRender && focusModule is not null)
+        {
+            focusAfterRender = false;
+            if (shown?.CheckboxFields.Count > 0)
+            {
+                layoutModule ??= await JS.InvokeAsync<IJSObjectReference>("import", LayoutModulePath);
+                checkboxRowFit = await layoutModule.InvokeAsync<IJSObjectReference>("keepOnOneLine", checkboxRow);
+            }
+
+            await focusModule.InvokeVoidAsync("focusFirst", element, FirstFocusSelector);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dialogs.Changed -= OnDialogsChanged;
+        try
+        {
+            await StopFittingCheckboxRowAsync();
+            if (capturedFocus is not null)
+            {
+                await capturedFocus.DisposeAsync();
+            }
+
+            if (focusModule is not null)
+            {
+                await focusModule.DisposeAsync();
+            }
+
+            if (layoutModule is not null)
+            {
+                await layoutModule.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+    }
+}
