@@ -1,0 +1,53 @@
+@inject Workspace Workspace
+
+<section class="new-tab-page" aria-label="New tab">
+    <div class="new-tab-content">
+        <ul class="new-tab-actions">
+            <li><button type="button" class="new-tab-link" @ref="firstLink" @onclick="() => Workspace.NewNote(Tab)">New Note</button></li>
+            <li><button type="button" class="new-tab-link" disabled>New View</button></li>
+            <li><button type="button" class="new-tab-link" @onclick="() => Workspace.OpenFileAsync(Tab)">Open File...</button></li>
+        </ul>
+        @if (Workspace.RecentFiles.Count > 0)
+        {
+            <h2 class="new-tab-heading">Recent</h2>
+            <ul class="new-tab-recent">
+                @foreach (var path in Workspace.RecentFiles)
+                {
+                    <li class="new-tab-recent-item">
+                        <button type="button" class="new-tab-link" title="@path" @onclick="() => Workspace.OpenRecentFileAsync(path, Tab)">
+                            <span class="new-tab-name">@Path.GetFileName(path)</span>
+                            <span class="new-tab-folder"><bdi>@Path.GetDirectoryName(path)</bdi></span>
+                        </button>
+                        <button type="button" class="new-tab-remove" aria-label="Remove @Path.GetFileName(path)" title="Remove"
+                                @onclick="() => Workspace.RemoveRecentFileAsync(path)">
+                            <Icon Name="x" Class="new-tab-remove-icon" />
+                        </button>
+                    </li>
+                }
+            </ul>
+            <button type="button" class="new-tab-link" @onclick="Workspace.ClearRecentFilesAsync">Clear Recent Files</button>
+        }
+    </div>
+</section>
+
+@code {
+    private ElementReference firstLink;
+    private bool wasActive;
+
+    // The new-tab page this is; choosing a note opens it in place of the page.
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = null!;
+
+    [Parameter]
+    public bool IsActive { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsActive && !wasActive)
+        {
+            await firstLink.FocusAsync();
+        }
+
+        wasActive = IsActive;
+    }
+}

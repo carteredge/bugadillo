@@ -1,6 +1,7 @@
 using Bugadillo.Core.Display;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Menus;
+using Bugadillo.Core.Tabs;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bugadillo.UI.Tests;
@@ -21,6 +22,15 @@ public sealed class ShellTests : UiTestContext
 
     private IEnumerable<JSRuntimeInvocation> EditorCommands() =>
         editorObject.Invocations.Where(invocation => invocation.Identifier == "runCommand");
+
+    // The shell starts on a new-tab page; most tests need a note's editor.
+    private async Task<IRenderedComponent<Shell>> RenderWithNoteAsync()
+    {
+        var shell = Render<Shell>();
+        await RunAsync(shell, Commands.NewNote);
+        shell.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor"));
+        return shell;
+    }
 
     [Fact]
     public async Task WindowCommands_RunInTheApp()
@@ -49,7 +59,7 @@ public sealed class ShellTests : UiTestContext
     [Fact]
     public async Task EditorCommands_GoToTheEditorWithTheirArguments()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
 
         await shell.InvokeAsync(() => shell.Instance.RunCommandAsync(new CommandRequest(Commands.InsertTable, new TableSize(2, 3))));
 
@@ -61,7 +71,7 @@ public sealed class ShellTests : UiTestContext
     [Fact]
     public async Task TogglePreview_ShowsThePreviewAndStopsEditorCommands()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
 
         await shell.InvokeAsync(() => shell.Instance.RunCommand(Commands.TogglePreview));
 
@@ -74,7 +84,7 @@ public sealed class ShellTests : UiTestContext
     [Fact]
     public async Task TogglePreviewAgain_ReturnsToTheEditor()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
         await shell.InvokeAsync(() => shell.Instance.RunCommand(Commands.TogglePreview));
 
         await shell.InvokeAsync(() => shell.Instance.RunCommand(Commands.TogglePreview));
@@ -85,9 +95,9 @@ public sealed class ShellTests : UiTestContext
     }
 
     [Fact]
-    public void Menus_AskTheEditorForItsState()
+    public async Task Menus_AskTheEditorForItsState()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
 
         shell.FindAll(".menu-bar-item")[1].Click();
 
@@ -108,9 +118,9 @@ public sealed class ShellTests : UiTestContext
     }
 
     [Fact]
-    public void ToolbarCommands_RunThroughTheShell()
+    public async Task ToolbarCommands_RunThroughTheShell()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
 
         shell.Find("button[aria-label='Insert Footnote']").Click();
 
@@ -120,7 +130,7 @@ public sealed class ShellTests : UiTestContext
     [Fact]
     public async Task ZoomChanges_RemeasureTheEditor()
     {
-        var shell = Render<Shell>();
+        var shell = await RenderWithNoteAsync();
 
         await shell.InvokeAsync(() => shell.Instance.RunCommand(Commands.ZoomOut));
 
@@ -137,5 +147,187 @@ public sealed class ShellTests : UiTestContext
 
         Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "dispose");
         Assert.Null(Record.Exception(Layout.ToggleStatusBar));
+    }
+
+    private Task RunAsync(IRenderedComponent<Shell> shell, string command, object? arguments = null) =>
+        shell.InvokeAsync(() => shell.Instance.RunCommandAsync(new CommandRequest(command, arguments)));
+
+    [Fact]
+    public async Task FileCommands_GoToTheActiveNote()
+    {
+        var path = UserFolder.File("note.md");
+        await File.WriteAllTextAsync(path, "# Note");
+        var shell = Render<Shell>();
+        FileDialogs.OpenAnswers.Enqueue(path);
+
+        await RunAsync(shell, Commands.Save);
+        await RunAsync(shell, Commands.OpenFile);
+        Assert.Equal(path, Workspace.ActiveNote!.NotePath);
+        Assert.Single(Workspace.Group.Tabs);
+
+        Type(Workspace.ActiveNote, "# Edited");
+        await RunAsync(shell, Commands.Save);
+        await RunAsync(shell, Commands.SaveAll);
+        Assert.Equal("# Edited", await File.ReadAllTextAsync(path));
+
+        FileDialogs.SaveAnswers.Enqueue(UserFolder.File("copy.md"));
+        await RunAsync(shell, Commands.SaveAs);
+        Assert.Equal(UserFolder.File("copy.md"), Workspace.ActiveNote.NotePath);
+
+        await RunAsync(shell, Commands.OpenRecentFile, path);
+        Assert.Equal(path, Workspace.ActiveNote!.NotePath);
+
+        await RunAsync(shell, Commands.ClearRecentFiles);
+        Assert.Empty(Workspace.RecentFiles);
+
+        await RunAsync(shell, Commands.NewNote);
+        Assert.Null(Workspace.ActiveNote!.NotePath);
+        Assert.Equal(3, Workspace.Group.Tabs.Count);
+
+        await RunAsync(shell, Commands.ToggleAutoSave);
+        Assert.True(Workspace.ActiveNote.Settings.AutoSave);
+    }
+
+    [Fact]
+    public async Task Exit_AsksAboutUnsavedChanges_First()
+    {
+        var shell = await RenderWithNoteAsync();
+        Type(Workspace.ActiveNote!, "draft");
+
+        var exit = RunAsync(shell, Commands.Exit);
+        shell.WaitForAssertion(() => Assert.Equal("Unsaved Changes", shell.Find("#dialog-title").TextContent));
+        Assert.Equal("Untitled", shell.Find(".dialog-items li").TextContent);
+        await shell.InvokeAsync(Dialogs.Cancel);
+        await exit;
+        Assert.False(Lifetime.Exited);
+
+        exit = RunAsync(shell, Commands.Exit);
+        shell.WaitForAssertion(() => shell.Find(".dialog"));
+        await shell.InvokeAsync(() => Dialogs.Complete("dontSave"));
+        await exit;
+        Assert.True(Lifetime.Exited);
+    }
+    [Fact]
+    public async Task RecentFiles_AppearInTheFileMenu()
+    {
+        var path = UserFolder.File("recent.md");
+        await File.WriteAllTextAsync(path, "x");
+        var shell = Render<Shell>();
+        await RunAsync(shell, Commands.OpenRecentFile, path);
+
+        shell.FindAll(".menu-bar-item")[0].Click();
+        shell.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == "Open Recent File").Click();
+
+        Assert.Contains(shell.FindAll(".menu-item"), item => item.QuerySelector(".menu-label")!.TextContent == "1 " + path);
+    }
+
+    [Fact]
+    public async Task WordWrap_IsRemembered()
+    {
+        editorObject.Setup<EditorSnapshot>("snapshot").SetResult(new EditorSnapshot("", 0, 0, 0, 0, false));
+        var shell = await RenderWithNoteAsync();
+
+        await RunAsync(shell, Commands.ToggleWordWrap);
+
+        Assert.Equal("false", Services.GetRequiredService<Core.Settings.UserData>().Settings.Get(Core.Settings.UserData.WordWrapKey));
+        Assert.Equal(Commands.ToggleWordWrap, Assert.Single(EditorCommands()).Arguments[0]);
+    }
+
+    [Fact]
+    public async Task ToggleSpellcheck_EditsTheNotesFrontMatter()
+    {
+        var shell = await RenderWithNoteAsync();
+
+        await RunAsync(shell, Commands.ToggleSpellcheck);
+
+        Assert.Contains(editorObject.Invocations, invocation => invocation.Identifier == "applyEdit");
+        Assert.Empty(EditorCommands());
+    }
+
+    [Fact]
+    public async Task ProjectSettings_OpenInTheirOwnTab_WhereEditingStops()
+    {
+        var shell = await RenderWithNoteAsync();
+
+        await RunAsync(shell, Commands.ProjectSettings);
+        await RunAsync(shell, Commands.ProjectSettings);
+
+        shell.WaitForAssertion(() => Assert.Single(shell.FindAll(".settings-page")));
+        Assert.Equal(TabKind.ProjectSettings, Workspace.ActiveTab!.Kind);
+        await RunAsync(shell, Commands.Undo);
+        await RunAsync(shell, Commands.TogglePreview);
+        await RunAsync(shell, Commands.Save);
+        Assert.Empty(EditorCommands());
+        Assert.Empty(shell.FindAll("article.preview"));
+
+        shell.Find(".settings-close").Click();
+        shell.WaitForAssertion(() => Assert.Empty(shell.FindAll(".settings-page")));
+    }
+
+    [Fact]
+    public async Task TabCommands_RunInTheWorkspace()
+    {
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        var b = await OpenNoteTabAsync("b.md", "# B");
+        var shell = Render<Shell>();
+
+        await RunAsync(shell, Commands.PreviousTab);
+        Assert.Equal(a, Workspace.ActiveTab);
+        await RunAsync(shell, Commands.NextTab);
+        await RunAsync(shell, Commands.NextRecentTab);
+        Assert.Equal(a, Workspace.ActiveTab);
+        await shell.InvokeAsync(shell.Instance.ControlReleased);
+        await RunAsync(shell, Commands.PreviousRecentTab);
+        await shell.InvokeAsync(shell.Instance.ControlReleased);
+        Assert.Equal(b, Workspace.ActiveTab);
+
+        await RunAsync(shell, Commands.PinTab, b.Id);
+        Assert.True(b.IsPinned);
+        await RunAsync(shell, Commands.UnpinTab, b.Id);
+        await RunAsync(shell, Commands.DuplicateTab, a.Id);
+        Assert.Equal(3, Workspace.Group.Tabs.Count);
+        await RunAsync(shell, Commands.CloseTabsToTheRight, a.Id);
+        await RunAsync(shell, Commands.CloseTabsToTheLeft, Workspace.Group.Tabs[^1].Id);
+        await RunAsync(shell, Commands.CloseOtherTabs, a.Id);
+        Assert.Equal([a], Workspace.Group.Tabs);
+
+        await RunAsync(shell, Commands.CloseTab);
+        await RunAsync(shell, Commands.ReopenClosedTab);
+        Assert.Equal("A", Workspace.ActiveTab!.Title);
+        await RunAsync(shell, Commands.NewTab);
+        await RunAsync(shell, Commands.CloseUnpinnedTabs);
+        await RunAsync(shell, Commands.CloseAllTabs);
+        await RunAsync(shell, Commands.CloseTab, "gone");
+        Assert.Equal(TabKind.NewTab, Assert.Single(Workspace.Group.Tabs).Kind);
+    }
+
+    [Fact]
+    public async Task OnlyTheActiveTabsPane_IsShown()
+    {
+        await OpenNoteTabAsync("a.md", "# A");
+        var b = await OpenNoteTabAsync("b.md", "# B");
+
+        var shell = Render<Shell>();
+
+        var panes = shell.FindAll(".document-pane");
+        Assert.Equal(2, panes.Count);
+        Assert.Contains("hidden", panes[0].ClassList);
+        Assert.Equal($"panel-{b.Id}", shell.Find(".document-pane:not(.hidden)").Id);
+    }
+    [Fact]
+    public async Task TheMenuBar_KnowsTheFilesState()
+    {
+        await File.WriteAllBytesAsync(UserFolder.File("old.txt"), [0xE9]);
+        var shell = Render<Shell>();
+        var opening = RunAsync(shell, Commands.OpenRecentFile, UserFolder.File("old.txt"));
+        shell.WaitForAssertion(() => shell.Find(".dialog"));
+        await shell.InvokeAsync(() => Dialogs.Complete("ok"));
+        await opening;
+
+        shell.FindAll(".menu-bar-item")[0].Click();
+
+        var save = shell.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == "Save");
+        Assert.Equal("true", save.GetAttribute("aria-disabled"));
+        Assert.Equal(FileStatus.ReadOnlyReason, save.GetAttribute("title"));
     }
 }

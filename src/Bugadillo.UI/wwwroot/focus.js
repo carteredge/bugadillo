@@ -10,6 +10,14 @@ export function captureFocus() {
     };
 }
 
-export function focusFirst(root, selector) {
-    root.querySelector(selector)?.focus();
+// Selectors are tried in order, and the first that matches anything wins. One selector list ("a, b") would
+// instead pick whichever match comes first in the page.
+export function focusFirst(root, ...selectors) {
+    for (const selector of selectors) {
+        const element = root.querySelector(selector);
+        if (element) {
+            element.focus();
+            return;
+        }
+    }
 }

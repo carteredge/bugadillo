@@ -4,6 +4,11 @@
     height: 100%;
 }
 
+/* Every open tab keeps its pane, so its editor keeps its cursor, scroll, and undo history; only the active one shows. */
+.document-pane.hidden {
+    display: none;
+}
+
 .document-body {
     flex: 1;
     min-height: 0;
@@ -92,4 +97,36 @@
     padding: 0;
     background: none;
     font-size: 0.9em;
+}
+
+.note-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--control-background);
+}
+
+.note-notice-action {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+}
+
+.note-notice-close {
+    margin-left: auto;
+    border: none;
+    background: none;
+    color: var(--muted-text);
+    cursor: pointer;
+    font: inherit;
+}
+
+.note-notice-close:hover {
+    color: var(--text);
 }

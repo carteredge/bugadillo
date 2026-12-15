@@ -24,6 +24,19 @@ export function registerApplicationShortcuts(dotnet, bindings) {
         dotnet.invokeMethodAsync("RunCommand", binding.command);
     };
 
+    // Ctrl + Tab steps through recently used tabs while Ctrl is held; releasing it settles on the tab reached.
+    const release = event => {
+        if (event.key === "Control") {
+            dotnet.invokeMethodAsync("ControlReleased");
+        }
+    };
+
     window.addEventListener("keydown", listener, { capture: true });
-    return { dispose: () => window.removeEventListener("keydown", listener, { capture: true }) };
+    window.addEventListener("keyup", release, { capture: true });
+    return {
+        dispose: () => {
+            window.removeEventListener("keydown", listener, { capture: true });
+            window.removeEventListener("keyup", release, { capture: true });
+        },
+    };
 }

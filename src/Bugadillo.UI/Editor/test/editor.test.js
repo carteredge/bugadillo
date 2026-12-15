@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { createEditor } from "../src/editor.js";
-import { fakeDotnet, shortcuts } from "./helpers.js";
+import { fakeDotnet, settle, shortcuts } from "./helpers.js";
 
 const options = { footnoteCleanupDelay: 100, shortcuts, findMatchCountLimit: 1000, dragThreshold: 4, dragScrollMargin: 24 };
 
@@ -57,6 +58,93 @@ describe("createEditor", () => {
 
         expect(editor.runCommand("nothing")).toBe(false);
         expect(error).toHaveBeenCalledWith(expect.stringContaining("nothing"));
+    });
+
+    it("starts without word wrap when asked", () => {
+        const parent = document.createElement("div");
+        document.body.append(parent);
+
+        const editor = createEditor(parent, "text", fakeDotnet(), { ...options, wordWrap: false });
+
+        expect(editor.snapshot().wordWrap).toBe(false);
+    });
+
+    it("syncs its edits with the note's central copy, and pulls others' on request", async () => {
+        const dotnet = fakeDotnet();
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "a", dotnet, { ...options, clientId: "tab", version: 0 });
+
+        editor.insertAtDrop("x");
+        await settle();
+        await settle();
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("PushUpdates", 0, [expect.objectContaining({ clientId: "tab" })]);
+
+        await editor.pullUpdates();
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("PullUpdates", 1);
+        expect(editor.getText()).toBe("xa");
+        editor.destroy();
+    });
+    it("reveals a position for a link to a heading, within the text", () => {
+        const { editor } = mount("# One\n\n## Two\n");
+
+        editor.reveal(7);
+        expect(editor.snapshot().selectionFrom).toBe(7);
+
+        editor.reveal(500);
+        expect(editor.snapshot().selectionFrom).toBe(14);
+        editor.destroy();
+    });
+
+    it("passes Ctrl + clicked links to .NET", () => {
+        const dotnet = fakeDotnet();
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "[a](b.md)", dotnet, options);
+        const view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+        ensureSyntaxTree(view.state, view.state.doc.length);
+        view.posAtCoords = () => 1;
+
+        view.contentDOM.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, ctrlKey: true }));
+
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("FollowLink", "b.md");
+        editor.destroy();
+    });
+
+    it("asks .NET which words are misspelled, and applies edits only to the text they were made from", async () => {
+        const dotnet = fakeDotnet({ CheckSpelling: () => [] });
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "teh", dotnet, options);
+
+        await editor.recheckSpelling();
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("CheckSpelling", "teh");
+
+        expect(editor.applyEdit({ from: 0, to: 3, insert: "the" }, "other")).toBe(false);
+        expect(editor.applyEdit({ from: 0, to: 3, insert: "the" }, "teh")).toBe(true);
+        expect(editor.getText()).toBe("the");
+        expect(editor.snapshot().selectionFrom).toBe(0);
+
+        expect(editor.applyEdit({ from: 0, to: 3, insert: "these", cursor: 5 }, "the")).toBe(true);
+        expect(editor.snapshot().selectionFrom).toBe(5);
+        editor.destroy();
+    });
+
+    it("asks .NET for the link to a dropped web address", () => {
+        const dotnet = fakeDotnet();
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "", dotnet, options);
+        const view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+        view.posAtCoords = () => 0;
+        const drop = new Event("drop", { bubbles: true, cancelable: true });
+        const data = { "text/uri-list": "https://example.com/" };
+        drop.dataTransfer = { files: [{ name: "Example.url" }], types: ["Files"], getData: format => data[format] ?? "" };
+
+        view.contentDOM.dispatchEvent(drop);
+
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("WebAddressDropped", "https://example.com/", "Example.url", null);
+        editor.destroy();
     });
 
     it("reports its state for menus", () => {

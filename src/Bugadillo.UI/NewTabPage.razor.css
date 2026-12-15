@@ -1,0 +1,117 @@
+/* Auto margins center the content, and fall back to the top when the window is too small, so it scrolls. */
+.new-tab-page {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 1.5rem;
+}
+
+.new-tab-content {
+    width: 100%;
+    max-width: 32rem;
+    margin: auto;
+}
+
+.new-tab-content > :last-child {
+    margin-bottom: 0;
+}
+
+.new-tab-actions,
+.new-tab-recent {
+    margin: 0 0 1.5rem;
+    padding: 0;
+    list-style: none;
+}
+
+.new-tab-heading {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted-text);
+}
+
+.new-tab-link {
+    display: inline-flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    max-width: 100%;
+    padding: 0.25rem 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.new-tab-link:hover:not(:disabled),
+.new-tab-link:focus-visible {
+    text-decoration: underline;
+}
+
+.new-tab-link:disabled {
+    color: var(--muted-text);
+    cursor: default;
+}
+
+.new-tab-recent-item {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.new-tab-recent-item > .new-tab-link {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Like a tab's ✕, it shows while its row is hovered or has focus. */
+.new-tab-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: var(--muted-text);
+    cursor: pointer;
+    visibility: hidden;
+}
+
+.new-tab-recent-item:hover .new-tab-remove,
+.new-tab-recent-item:focus-within .new-tab-remove {
+    visibility: visible;
+}
+
+.new-tab-remove:hover {
+    background: var(--control-background);
+    color: var(--text);
+}
+
+.new-tab-remove ::deep .new-tab-remove-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+}
+
+.new-tab-name {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Right to left puts the ellipsis at the start, so a long folder shows its end. The bdi inside keeps the path's
+   own left-to-right order. */
+.new-tab-folder {
+    direction: rtl;
+    overflow: hidden;
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

@@ -8,7 +8,7 @@ export default defineConfig({
         coverage: {
             provider: "v8",
             allowExternal: true,
-            include: ["src/**/*.js", "../wwwroot/menus.js", "../wwwroot/focus.js", "../wwwroot/layout.js", "../wwwroot/shortcuts.js", "../wwwroot/bugadillo.js"],
+            include: ["src/**/*.js", "../wwwroot/menus.js", "../wwwroot/focus.js", "../wwwroot/layout.js", "../wwwroot/shortcuts.js", "../wwwroot/bugadillo.js", "../wwwroot/preview.js", "../wwwroot/tabs.js"],
             reporter: ["text", "html"],
             reportsDirectory: "coverage",
             thresholds: { lines: 85, branches: 85, functions: 85, statements: 85 },

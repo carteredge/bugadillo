@@ -23,4 +23,8 @@
     <ProjectReference Include="..\..\src\Bugadillo.UI\Bugadillo.UI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Bugadillo.Core.Tests\Fakes\FileHandlingFakes.cs" Link="Fakes\FileHandlingFakes.cs" />
+  </ItemGroup>
+
 </Project>

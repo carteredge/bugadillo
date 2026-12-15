@@ -12,10 +12,30 @@ export function select(view, anchor, head = anchor, userEvent = "select") {
     view.dispatch({ selection: EditorSelection.single(anchor, head), userEvent });
 }
 
-// Stands in for the .NET object reference; each method returns what the handler returns, asynchronously.
-export function fakeDotnet(handlers = {}) {
+// Stands in for a note's central copy of its text in C# (SharedText): pushes are accepted only on the latest
+// version, and pulls return the updates since a version.
+export function fakeAuthority() {
+    const updates = [];
     return {
-        invokeMethodAsync: vi.fn(async (method, ...args) => handlers[method]?.(...args)),
+        updates,
+        PushUpdates: (version, pushed) => {
+            if (version !== updates.length) {
+                return false;
+            }
+
+            updates.push(...pushed);
+            return true;
+        },
+        PullUpdates: version => updates.slice(version),
+    };
+}
+
+// Stands in for the .NET object reference; each method returns what the handler returns, asynchronously. Editors
+// sync with a fake central copy unless a test gives its own handlers for that.
+export function fakeDotnet(handlers = {}) {
+    const all = { ...fakeAuthority(), ...handlers };
+    return {
+        invokeMethodAsync: vi.fn(async (method, ...args) => all[method]?.(...args)),
     };
 }
 

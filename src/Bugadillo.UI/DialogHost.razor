@@ -21,6 +21,15 @@
         {
             <p id="dialog-message" class="dialog-message">@request.Message</p>
         }
+        @if (request.ListItems.Count > 0)
+        {
+            <ul class="dialog-items">
+                @foreach (var item in request.ListItems)
+                {
+                    <li>@item</li>
+                }
+            </ul>
+        }
         @foreach (var field in request.NumberFields)
         {
             var fieldId = field.Id;
@@ -57,7 +66,8 @@
 @code {
     private const string FocusModulePath = "./_content/Bugadillo.UI/focus.js";
     private const string LayoutModulePath = "./_content/Bugadillo.UI/layout.js";
-    private const string FirstFocusSelector = "input, .dialog-button.default, .dialog-button, .dialog-link";
+    // In priority order: a field to fill in, then the default choice, then any choice.
+    private static readonly string[] FirstFocusSelectors = ["input", ".dialog-button.default", ".dialog-button", ".dialog-link"];
 
     private readonly Dictionary<string, int> values = [];
     private readonly Dictionary<string, bool> checks = [];
@@ -168,7 +178,7 @@
                 checkboxRowFit = await layoutModule.InvokeAsync<IJSObjectReference>("keepOnOneLine", checkboxRow);
             }
 
-            await focusModule.InvokeVoidAsync("focusFirst", element, FirstFocusSelector);
+            await focusModule.InvokeVoidAsync("focusFirst", [element, .. FirstFocusSelectors]);
         }
     }
 

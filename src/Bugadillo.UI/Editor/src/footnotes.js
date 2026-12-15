@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { isolateHistory } from "@codemirror/commands";
+import { Transaction } from "@codemirror/state";
 
 const footnoteEvent = "input.footnote";
 const completeFootnote = /\[\^[^\]\s]+\]/g;
@@ -94,8 +95,9 @@ function cleanUpAfterFootnoteChanges(dotnet, delay) {
     let timer = null;
 
     return EditorView.updateListener.of(update => {
-        const isOwnOrHistoryEdit = update.transactions.some(transaction =>
-            transaction.isUserEvent(footnoteEvent) || transaction.isUserEvent("undo") || transaction.isUserEvent("redo"));
+        // Edits from another tab on the same note are cleaned up there, so only this editor's own edits count.
+        const isOwnOrHistoryEdit = update.transactions.some(transaction => transaction.annotation(Transaction.remote)
+            || transaction.isUserEvent(footnoteEvent) || transaction.isUserEvent("undo") || transaction.isUserEvent("redo"));
         if (!update.docChanged || isOwnOrHistoryEdit) {
             return;
         }

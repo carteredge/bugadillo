@@ -190,6 +190,18 @@ public sealed class DialogHostTests : UiTestContext
     }
 
     [Fact]
+    public async Task Focus_PrefersAFieldThenTheDefaultChoice()
+    {
+        var host = Render<DialogHost>();
+        await ShowAsync(host, Question);
+
+        host.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "focusFirst"));
+
+        var focus = JSInterop.Invocations.First(invocation => invocation.Identifier == "focusFirst");
+        Assert.Equal(["input", ".dialog-button.default", ".dialog-button", ".dialog-link"], focus.Arguments.Skip(1));
+    }
+
+    [Fact]
     public async Task ANewDialog_ReplacesTheShownOne()
     {
         var host = Render<DialogHost>();

@@ -3,10 +3,10 @@
 @inject WindowLayout Layout
 
 <div class="menu-bar @(navigator.ShowAccessKeys ? "show-access-keys" : null)" role="menubar" aria-label="Main menu" @ref="root">
-    @for (var index = 0; index < MenuBar.Menus.Count; index++)
+    @for (var index = 0; index < ShownMenus.Count; index++)
     {
         var menuIndex = index;
-        var menu = MenuBar.Menus[menuIndex];
+        var menu = ShownMenus[menuIndex];
         var isOpen = navigator.IsMenuOpen && navigator.Path[0] == menuIndex;
 
         <div class="menu-bar-entry">
@@ -24,7 +24,7 @@
             @if (isOpen)
             {
                 <MenuList Items="menu.Items" Depth="1" PathPrefix="@menuIndex.ToString(CultureInfo.InvariantCulture)" Navigator="navigator"
-                          IsEnabled="IsEnabled" CheckedState="CheckedState" ShowAccessKeys="navigator.ShowAccessKeys"
+                          IsEnabled="IsEnabled" CheckedState="CheckedState" Tooltip="Tooltip" ShowAccessKeys="navigator.ShowAccessKeys"
                           OnHover="HoverItem" OnChoose="ChooseAsync" />
             }
         </div>
@@ -35,6 +35,7 @@
     private const string ModulePath = "./_content/Bugadillo.UI/menus.js";
 
     private MenuNavigator navigator = null!;
+    private IReadOnlyList<MenuItem>? navigatorMenus;
     private EditorState editorState = EditorState.Unavailable;
     private ElementReference root;
     private IJSObjectReference? module;
@@ -42,23 +43,41 @@
     private DotNetObjectReference<AppMenuBar>? selfReference;
     private bool focusAfterRender;
 
+    // Rebuilt by the shell when items change, such as the recent files.
     [Parameter]
-    public EventCallback<string> OnCommand { get; set; }
+    public IReadOnlyList<MenuItem> Menus { get; set; } = MenuBar.Menus;
+
+    [Parameter]
+    public EventCallback<CommandRequest> OnCommand { get; set; }
+
+    [Parameter]
+    public Func<FileStatus> GetFileStatus { get; set; } = () => FileStatus.Default;
 
     // Asked each time the menus open, so items reflect the editor at that moment.
     [Parameter]
     public Func<Task<EditorState>> GetEditorState { get; set; } = () => Task.FromResult(EditorState.Unavailable);
 
-    protected override void OnInitialized()
+    private IReadOnlyList<MenuItem> ShownMenus => navigatorMenus ?? Menus;
+
+    protected override void OnInitialized() => Layout.Changed += OnLayoutChanged;
+
+    // A new menu list takes effect when the menus are closed, so an open menu isn't rebuilt under the pointer.
+    protected override void OnParametersSet()
     {
-        navigator = new MenuNavigator(MenuBar.Menus, IsEnabled);
-        Layout.Changed += OnLayoutChanged;
+        if (!ReferenceEquals(navigatorMenus, Menus) && (navigatorMenus is null || !navigator.IsActive))
+        {
+            navigatorMenus = Menus;
+            navigator = new MenuNavigator(Menus, IsEnabled);
+        }
     }
 
-    private bool IsEnabled(MenuItem item) => CommandAvailability.IsEnabled(item, editorState, Layout);
+    private bool IsEnabled(MenuItem item) => CommandAvailability.IsEnabled(item, editorState, Layout, GetFileStatus());
 
     private bool? CheckedState(MenuItem item) =>
-        item.Command is null ? null : CommandAvailability.For(item.Command, editorState, Layout).Checked;
+        item.Command is null ? null : CommandAvailability.For(item.Command, editorState, Layout, GetFileStatus()).Checked;
+
+    private string? Tooltip(MenuItem item) =>
+        item.Command is null ? null : CommandAvailability.For(item.Command, editorState, Layout, GetFileStatus()).Reason;
 
     [JSInvokable]
     public async Task ToggleKeyboardAccess()
@@ -133,7 +152,7 @@
             case MenuResultKind.Run:
                 await RestoreFocusAsync();
                 StateHasChanged();
-                await OnCommand.InvokeAsync(result.Item!.Command!);
+                await OnCommand.InvokeAsync(new CommandRequest(result.Item!.Command!, result.Item.Argument));
                 break;
             case MenuResultKind.Closed:
                 await RestoreFocusAsync();
@@ -162,7 +181,7 @@
         {
             selfReference = DotNetObjectReference.Create(this);
             module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            var accessKeys = MenuBar.Menus.Select(menu => menu.AccessKey.ToString()).ToArray();
+            var accessKeys = Menus.Select(menu => menu.AccessKey.ToString()).ToArray();
             registration = await module.InvokeAsync<IJSObjectReference>("registerMenuBar", selfReference, root, accessKeys);
         }
 

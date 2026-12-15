@@ -3,19 +3,27 @@
 @inject IJSRuntime JS
 @inject ApplicationCommands Commands
 @inject WindowLayout Layout
+@inject Workspace Workspace
+@inject RememberedPreferences Preferences
 @inject ILogger<Shell> Logger
 
 <ErrorBoundary>
     <ChildContent>
         <div class="shell">
             <header class="toolbar" aria-label="Toolbar">
-                <AppMenuBar OnCommand="RunMenuCommandAsync" GetEditorState="GetEditorStateAsync" />
+                <AppMenuBar Menus="Menus" OnCommand="RunCommandAsync" GetEditorState="GetEditorStateAsync" GetFileStatus="GetFileStatus" />
                 <ToolbarButtons IsPreview="IsPreview" OnCommand="RunCommandAsync" />
             </header>
             <aside class="side-panel" aria-label="Project explorer"></aside>
-            <nav class="tabs" aria-label="Open items"></nav>
+            <nav class="tabs" aria-label="Open items">
+                <TabStrip OnCommand="RunCommandAsync" />
+            </nav>
             <main class="document">
-                <DocumentPane @ref="documentPane" OnModeChanged="StateHasChanged" />
+                @foreach (var tab in Workspace.Group.Tabs)
+                {
+                    <DocumentPane @key="tab.Id" Tab="tab" IsActive="tab == Workspace.ActiveTab" OnModeChanged="StateHasChanged"
+                                  OnRegistered="pane => panes[tab.Id] = pane" />
+                }
             </main>
             @if (Layout.StatusBarVisible)
             {
@@ -34,50 +42,198 @@
 @code {
     private const string ShortcutsModulePath = "./_content/Bugadillo.UI/shortcuts.js";
 
-    private DocumentPane? documentPane;
+    private readonly Dictionary<string, DocumentPane> panes = [];
     private IJSObjectReference? shortcutsModule;
     private IJSObjectReference? shortcutsRegistration;
     private DotNetObjectReference<Shell>? selfReference;
 
-    private bool IsPreview => documentPane?.IsPreview ?? false;
+    private IReadOnlyList<MenuItem> menus = MenuBar.Menus;
+    private IReadOnlyList<string> menuRecentFiles = [];
 
-    protected override void OnInitialized() => Layout.Changed += OnLayoutChanged;
+    private DocumentPane? ActivePane => Workspace.ActiveTab is { } tab ? panes.GetValueOrDefault(tab.Id) : null;
 
-    private void OnLayoutChanged() => InvokeAsync(StateHasChanged);
+    private bool IsPreview => ActivePane?.IsPreview ?? false;
+
+    // Rebuilt only when the recent files change, so the menu bar keeps its navigator otherwise.
+    private IReadOnlyList<MenuItem> Menus
+    {
+        get
+        {
+            var recentFiles = Workspace.RecentFiles;
+            if (!recentFiles.SequenceEqual(menuRecentFiles))
+            {
+                menuRecentFiles = recentFiles;
+                menus = MenuBar.Create(recentFiles);
+            }
+
+            return menus;
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        Layout.Changed += OnChanged;
+        Workspace.Changed += OnChanged;
+        Workspace.InsertAtDrop = (tab, text) => panes.GetValueOrDefault(tab.Id)?.InsertAtDropAsync(text) ?? Task.CompletedTask;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private FileStatus GetFileStatus() => Workspace.ActiveNote is { } note
+        ? new FileStatus(note.IsReadOnly, note.Settings.AutoSave)
+        : FileStatus.Default with { AutoSave = Workspace.ProgramAutoSave };
 
     [JSInvokable]
     public Task RunCommand(string command) => RunCommandAsync(new CommandRequest(command));
 
-    private Task RunMenuCommandAsync(string command) => RunCommandAsync(new CommandRequest(command));
+    // Ctrl + Tab chooses a tab while Ctrl is held; releasing Ctrl settles on it.
+    [JSInvokable]
+    public void ControlReleased() => Workspace.EndCycle();
 
-    // Window commands run here; Toggle Preview belongs to the document; everything else is an editor command.
+    // File and tab commands go to the workspace, window commands to ApplicationCommands, and the rest to the active
+    // tab's pane.
     public async Task RunCommandAsync(CommandRequest request)
     {
-        if (Commands.Run(request.Command))
+        if (await RunFileCommandAsync(request) || await RunTabCommandAsync(request) || Commands.Run(request.Command))
         {
             return;
         }
 
-        if (documentPane is null)
+        if (ActivePane is not { } pane)
         {
-            Logger.LogWarning("The {Command} command ran before the document was ready.", request.Command);
+            Logger.LogWarning("The {Command} command ran with no tab to run it in.", request.Command);
             return;
         }
 
-        if (request.Command == Core.Keyboard.Commands.TogglePreview)
+        switch (request.Command)
         {
-            await documentPane.TogglePreviewAsync();
-            return;
+            case Core.Keyboard.Commands.TogglePreview:
+                await pane.TogglePreviewAsync();
+                break;
+            case Core.Keyboard.Commands.ToggleSpellcheck:
+                await pane.ToggleSpellcheckAsync();
+                break;
+            case Core.Keyboard.Commands.ToggleWordWrap:
+                await pane.RunEditorCommandAsync(request.Command);
+                await Preferences.SaveWordWrapAsync((await pane.GetEditorStateAsync()).WordWrap);
+                break;
+            default:
+                await pane.RunEditorCommandAsync(request.Command, request.Arguments);
+                break;
+        }
+    }
+
+    private async Task<bool> RunFileCommandAsync(CommandRequest request)
+    {
+        var note = Workspace.ActiveNote;
+        switch (request.Command)
+        {
+            case Core.Keyboard.Commands.NewNote:
+                Workspace.NewNote();
+                return true;
+            case Core.Keyboard.Commands.OpenFile:
+                await Workspace.OpenFileAsync();
+                return true;
+            case Core.Keyboard.Commands.OpenRecentFile when request.Arguments is string path:
+                await Workspace.OpenRecentFileAsync(path);
+                return true;
+            case Core.Keyboard.Commands.ClearRecentFiles:
+                await Workspace.ClearRecentFilesAsync();
+                return true;
+            case Core.Keyboard.Commands.Save when Workspace.ActiveTab is { IsNote: true }:
+                await note!.SaveAsync();
+                return true;
+            case Core.Keyboard.Commands.SaveAs when Workspace.ActiveTab is { IsNote: true }:
+                await note!.SaveAsAsync();
+                return true;
+            case Core.Keyboard.Commands.Save or Core.Keyboard.Commands.SaveAs:
+                return true;
+            case Core.Keyboard.Commands.SaveAll:
+                await Workspace.SaveAllAsync();
+                return true;
+            case Core.Keyboard.Commands.ToggleAutoSave:
+                await Workspace.ToggleAutoSaveAsync();
+                return true;
+            case Core.Keyboard.Commands.ProjectSettings when Workspace.ActiveTab is { IsNote: true } tab:
+                Workspace.ShowProjectSettings(tab);
+                return true;
+            case Core.Keyboard.Commands.Exit:
+                if (await Workspace.ConfirmCloseAsync())
+                {
+                    Commands.Run(request.Command);
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private async Task<bool> RunTabCommandAsync(CommandRequest request)
+    {
+        var tab = request.Arguments is string id ? Workspace.Group.Tabs.FirstOrDefault(candidate => candidate.Id == id) : Workspace.ActiveTab;
+        switch (request.Command)
+        {
+            case Core.Keyboard.Commands.NewTab:
+                Workspace.NewTab();
+                return true;
+            case Core.Keyboard.Commands.ReopenClosedTab:
+                await Workspace.ReopenClosedTabAsync();
+                return true;
+            case Core.Keyboard.Commands.NextTab or Core.Keyboard.Commands.PreviousTab:
+                Workspace.ActivateNeighbor(next: request.Command == Core.Keyboard.Commands.NextTab);
+                return true;
+            case Core.Keyboard.Commands.NextRecentTab or Core.Keyboard.Commands.PreviousRecentTab:
+                Workspace.CycleRecent(forward: request.Command == Core.Keyboard.Commands.NextRecentTab);
+                return true;
+            case Core.Keyboard.Commands.CloseUnpinnedTabs:
+                await Workspace.CloseUnpinnedAsync();
+                return true;
+            case Core.Keyboard.Commands.CloseAllTabs:
+                await Workspace.CloseAllAsync();
+                return true;
         }
 
-        await documentPane.RunEditorCommandAsync(request.Command, request.Arguments);
+        if (tab is null)
+        {
+            return false;
+        }
+
+        switch (request.Command)
+        {
+            case Core.Keyboard.Commands.CloseTab:
+                await Workspace.CloseAsync(tab);
+                return true;
+            case Core.Keyboard.Commands.CloseOtherTabs:
+                await Workspace.CloseOthersAsync(tab);
+                return true;
+            case Core.Keyboard.Commands.CloseTabsToTheRight:
+                await Workspace.CloseToTheRightAsync(tab);
+                return true;
+            case Core.Keyboard.Commands.CloseTabsToTheLeft:
+                await Workspace.CloseToTheLeftAsync(tab);
+                return true;
+            case Core.Keyboard.Commands.PinTab or Core.Keyboard.Commands.UnpinTab:
+                Workspace.SetPinned(tab, request.Command == Core.Keyboard.Commands.PinTab);
+                return true;
+            case Core.Keyboard.Commands.DuplicateTab:
+                Workspace.Duplicate(tab);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private Task<EditorState> GetEditorStateAsync() =>
-        documentPane?.GetEditorStateAsync() ?? Task.FromResult(EditorState.Unavailable);
+        ActivePane?.GetEditorStateAsync() ?? Task.FromResult(EditorState.Unavailable with { IsOtherPage = true });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        foreach (var gone in panes.Keys.Where(id => Workspace.Group.Tabs.All(tab => tab.Id != id)).ToList())
+        {
+            panes.Remove(gone);
+        }
+
         if (!firstRender)
         {
             return;
@@ -87,11 +243,13 @@
         shortcutsModule = await JS.InvokeAsync<IJSObjectReference>("import", ShortcutsModulePath);
         shortcutsRegistration = await shortcutsModule.InvokeAsync<IJSObjectReference>(
             "registerApplicationShortcuts", selfReference, Shortcuts.ApplicationBindings());
+        await Workspace.StartAsync(work => InvokeAsync(work));
     }
 
     public async ValueTask DisposeAsync()
     {
-        Layout.Changed -= OnLayoutChanged;
+        Layout.Changed -= OnChanged;
+        Workspace.Changed -= OnChanged;
         try
         {
             if (shortcutsRegistration is not null)

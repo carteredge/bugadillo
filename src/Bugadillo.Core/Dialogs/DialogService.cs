@@ -20,8 +20,12 @@ public sealed record DialogRequest(
     IReadOnlyList<DialogChoice> Choices,
     IReadOnlyList<DialogField>? Fields = null,
     IReadOnlyList<DialogCheckbox>? Checkboxes = null,
-    DialogLayout Layout = DialogLayout.Buttons)
+    DialogLayout Layout = DialogLayout.Buttons,
+    IReadOnlyList<string>? Items = null)
 {
+    // Items: a list shown under the message, such as the notes a choice applies to.
+    public IReadOnlyList<string> ListItems => Items ?? [];
+
     public IReadOnlyList<DialogField> NumberFields => Fields ?? [];
 
     public IReadOnlyList<DialogCheckbox> CheckboxFields => Checkboxes ?? [];
@@ -47,10 +51,13 @@ public sealed class DialogService
     public Task<DialogResult?> ShowAsync(DialogRequest request)
     {
         pending?.TrySetResult(null);
-        pending = new TaskCompletionSource<DialogResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<DialogResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending = completion;
         Current = request;
+
+        // A listener may answer at once, which clears pending; the caller still gets this dialog's answer.
         Changed?.Invoke();
-        return pending.Task;
+        return completion.Task;
     }
 
     public void Complete(string choice, IReadOnlyDictionary<string, int>? values = null, IReadOnlyDictionary<string, bool>? checks = null)

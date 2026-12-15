@@ -159,71 +159,126 @@ describe("dispose", () => {
 });
 
 describe("keepMenusInView", () => {
-    function menuAt(classes, rect) {
+    function rect(left, top, width, height) {
+        return { left, top, right: left + width, bottom: top + height, width, height };
+    }
+
+    // A menu of the given size under an anchor at the given place; submenus hang from an item in a parent menu.
+    function menuUnder(anchorRect, size, { submenu = false } = {}) {
         const root = document.createElement("div");
+        const anchor = document.createElement(submenu ? "li" : "div");
+        const item = document.createElement("div");
         const menu = document.createElement("ul");
-        menu.className = classes;
-        root.append(menu);
-        vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(rect);
+        item.className = "menu-item";
+        menu.className = submenu ? "menu-popup submenu" : "menu-popup";
+        anchor.append(item, menu);
+        root.append(anchor);
+        document.body.append(root);
+        vi.spyOn(submenu ? item : anchor, "getBoundingClientRect").mockReturnValue(anchorRect);
+        vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(size);
         return { root, menu };
     }
 
-    it("opens a submenu to the left when it would pass the right edge", () => {
-        const { root, menu } = menuAt("menu-popup submenu", { left: 900, right: window.innerWidth + 50, top: 0, bottom: 100 });
+    const position = menu => [menu.style.left, menu.style.top];
+
+    it("opens a top-level menu below its anchor, caps its height at the room there, and shows it", () => {
+        const { root, menu } = menuUnder(rect(40, 0, 30, 20), rect(0, 0, 200, 300));
 
         keepMenusInView(root);
 
-        expect(menu.classList.contains("opens-left")).toBe(true);
+        expect(position(menu)).toEqual(["40px", "20px"]);
+        expect(menu.style.maxHeight).toBe(`${window.innerHeight - 20}px`);
+        expect(menu.dataset.placed).toBe("");
     });
 
-    it("moves a top-level menu left when it would pass the right edge, but not past the left", () => {
-        const { root, menu } = menuAt("menu-popup", { left: 30, right: window.innerWidth + 50, top: 0, bottom: 100 });
+    it("moves a menu left to stay in the window, and opens it above its anchor when only that fits", () => {
+        const { root, menu } = menuUnder(rect(window.innerWidth - 50, window.innerHeight - 100, 0, 0), rect(0, 0, 200, 300));
 
         keepMenusInView(root);
 
-        expect(menu.classList.contains("opens-left")).toBe(false);
-        expect(menu.style.getPropertyValue("--menu-shift-left")).toBe("30px");
+        expect(position(menu)).toEqual([`${window.innerWidth - 200}px`, `${window.innerHeight - 400}px`]);
     });
 
-    it("moves a menu up when it would pass the bottom edge, but not above the top", () => {
-        const { root, menu } = menuAt("menu-popup", { left: 0, right: 100, top: 40, bottom: window.innerHeight + 100 });
+    it("never moves a menu left of the window", () => {
+        const { root, menu } = menuUnder(rect(0, 0, 30, 20), rect(0, 0, window.innerWidth + 10, 100));
 
         keepMenusInView(root);
 
-        expect(menu.style.getPropertyValue("--menu-shift-up")).toBe("40px");
+        expect(menu.style.left).toBe("0px");
     });
 
-    it("clears earlier adjustments when a menu fits", () => {
-        const { root, menu } = menuAt("menu-popup submenu opens-left", { left: 0, right: 100, top: 0, bottom: 100 });
-        menu.style.setProperty("--menu-shift-up", "10px");
-        menu.style.setProperty("--menu-shift-left", "10px");
+    it("keeps a menu that fits on neither side below its anchor when there's more room there, and caps it to scroll", () => {
+        const { root, menu } = menuUnder(rect(0, 0, 30, 20), rect(0, 0, 200, window.innerHeight));
 
         keepMenusInView(root);
 
-        expect(menu.classList.contains("opens-left")).toBe(false);
-        expect(menu.style.getPropertyValue("--menu-shift-up")).toBe("0px");
-        expect(menu.style.getPropertyValue("--menu-shift-left")).toBe("0px");
+        expect(menu.style.top).toBe("20px");
+        expect(menu.style.maxHeight).toBe(`${window.innerHeight - 20}px`);
     });
 
-    it("gives a submenu that fits its own zero shift, so it doesn't inherit its parent's", () => {
-        const root = document.createElement("div");
-        const parent = document.createElement("ul");
-        const submenu = document.createElement("ul");
-        parent.className = "menu-popup";
-        submenu.className = "menu-popup submenu";
-        parent.append(submenu);
-        root.append(parent);
-        vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({ left: 0, right: 100, top: 40, bottom: window.innerHeight + 30 });
-        vi.spyOn(submenu, "getBoundingClientRect").mockReturnValue({ left: 100, right: 200, top: 20, bottom: 60 });
+    it("puts a menu that fits on neither side above its anchor when there's more room there", () => {
+        const { root, menu } = menuUnder(rect(0, window.innerHeight - 100, 0, 0), rect(0, 0, 200, window.innerHeight));
 
         keepMenusInView(root);
 
-        expect(parent.style.getPropertyValue("--menu-shift-up")).toBe("30px");
-        expect(submenu.style.getPropertyValue("--menu-shift-up")).toBe("0px");
-        expect(submenu.style.getPropertyValue("--menu-shift-left")).toBe("0px");
+        expect(menu.style.top).toBe("0px");
+        expect(menu.style.maxHeight).toBe(`${window.innerHeight - 100}px`);
+    });
+
+    it("measures a menu that already scrolls by its content, not its capped size", () => {
+        const { root, menu } = menuUnder(rect(0, 380, 30, 20), rect(0, 0, 200, 200));
+        Object.defineProperty(menu, "scrollHeight", { value: 600 });
+
+        keepMenusInView(root);
+
+        expect(menu.style.top).toBe("0px");
+        expect(menu.style.maxHeight).toBe("380px");
+    });
+
+    it("moves a submenu up to stay in the window", () => {
+        const { root, menu } = menuUnder(rect(100, window.innerHeight - 30, 200, 24), rect(0, 0, 150, 100), { submenu: true });
+
+        keepMenusInView(root);
+
+        expect(menu.style.top).toBe(`${window.innerHeight - 100}px`);
+    });
+
+    it("opens a submenu beside its item, lined up with it", () => {
+        const { root, menu } = menuUnder(rect(100, 50, 200, 24), rect(0, 0, 150, 100), { submenu: true });
+        menu.style.paddingTop = "4px";
+        menu.style.borderTopWidth = "1px";
+        menu.style.borderTopStyle = "solid";
+
+        keepMenusInView(root);
+
+        expect(position(menu)).toEqual(["300px", "45px"]);
+    });
+
+    it("opens a submenu to the left when there's no room on the right", () => {
+        const { root, menu } = menuUnder(rect(window.innerWidth - 220, 50, 200, 24), rect(0, 0, 150, 100), { submenu: true });
+
+        keepMenusInView(root);
+
+        expect(menu.style.left).toBe(`${window.innerWidth - 370}px`);
+    });
+
+    it("places menus again when one scrolls or the window resizes, until disposed", () => {
+        const { root, menu } = menuUnder(rect(40, 0, 30, 20), rect(0, 0, 200, 300));
+        const registration = registerContextMenu(fakeDotnet(), root);
+
+        menu.dispatchEvent(new Event("scroll"));
+        expect(menu.style.left).toBe("40px");
+
+        menu.style.left = "";
+        window.dispatchEvent(new Event("resize"));
+        expect(menu.style.left).toBe("40px");
+
+        menu.style.left = "";
+        registration.dispose();
+        window.dispatchEvent(new Event("resize"));
+        expect(menu.style.left).toBe("");
     });
 });
-
 describe("registerContextMenu", () => {
     function setUpContextMenu() {
         const outside = document.createElement("button");

@@ -4,6 +4,9 @@
 @inject DialogService Dialogs
 @inject ISystemClipboard Clipboard
 @inject WindowLayout Layout
+@inject RememberedPreferences Preferences
+@inject SpellChecker Spelling
+@inject SpellingSettings SpellingConfiguration
 
 <div class="markdown-editor @Class" @ref="container"></div>
 <ContextMenu @ref="contextMenu" OnCommand="RunContextMenuCommandAsync" />
@@ -16,19 +19,71 @@
     private IJSObjectReference? editor;
     private DotNetObjectReference<MarkdownEditor>? selfReference;
     private ContextMenu? contextMenu;
+    private Misspelling? menuMisspelling;
+    private string menuText = string.Empty;
+    private (bool Enabled, SpellingOptions Options)? checkedWith;
 
     [Parameter]
     public string? Class { get; set; }
 
-    [Parameter]
-    public string InitialText { get; set; } = string.Empty;
+    // The tab this editor is in; its note is the text shown, and its ID names this editor to the note's central
+    // copy of the text.
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = null!;
+
+    private NoteDocument Note => Tab.Document!;
 
     [Parameter]
     public FootnoteDeletionBehavior FootnoteDeletionBehavior { get; set; } = FootnoteDeletionBehavior.Comment;
 
-    // The project setting clearFormatting.tableCellSeparator, once project settings exist.
     [Parameter]
     public TableCellSeparator TableCellSeparator { get; set; } = TableCellSeparator.Space;
+
+    // Set once the editor exists in the page, so callers can wait for it (for example, to show a heading).
+    public bool IsReady => editor is not null;
+
+    [Parameter]
+    public EventCallback OnReady { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Spelling.WordsChanged += OnSpellingChanged;
+        Note.Changed += OnNoteChanged;
+        Note.Text.Updated += OnTextUpdated;
+    }
+
+    // Another editor on the note (or a reload from disk) added updates; this editor pulls them.
+    private void OnTextUpdated() => InvokeAsync(() => InvokeEditorAsync("pullUpdates"));
+
+    [JSInvokable]
+    public bool PushUpdates(int version, TextUpdate[] updates) => Note.Text.Push(version, updates);
+
+    [JSInvokable]
+    public IReadOnlyList<TextUpdate> PullUpdates(int version) => Note.Text.Pull(version);
+
+    private void OnSpellingChanged() => InvokeAsync(RecheckSpellingAsync);
+
+    // Note.Changed also fires for unsaved state and titles, so the note is checked again only when a spelling
+    // setting changed.
+    private void OnNoteChanged()
+    {
+        var current = (Note.Settings.Spellcheck, Note.Settings.Spelling);
+        if (checkedWith is not null && checkedWith != current)
+        {
+            InvokeAsync(RecheckSpellingAsync);
+        }
+
+        checkedWith = current;
+    }
+
+    [JSInvokable]
+    public Task<IReadOnlyList<TextRange>> CheckSpelling(string text) => Spelling.MisspellingsAsync(Note, text);
+
+    public Task RecheckSpellingAsync() => InvokeEditorAsync("recheckSpelling");
+
+    // Applies an edit C# worked out from the note's text, if the note is still that text. One undo step.
+    public async Task<bool> ApplyEditAsync(TextEdit edit, string text) =>
+        editor is not null && await editor.InvokeAsync<bool>("applyEdit", edit, text);
 
     public async Task<bool> RunCommandAsync(string command, object? arguments = null) =>
         editor is not null && await editor.InvokeAsync<bool>("runCommand", command, arguments);
@@ -37,7 +92,31 @@
         editor is null ? null : await editor.InvokeAsync<EditorSnapshot>("snapshot");
 
     public async Task<string> GetTextAsync() =>
-        editor is null ? InitialText : await editor.InvokeAsync<string>("getText");
+        editor is null ? Note.Text.Text : await editor.InvokeAsync<string>("getText");
+
+    public Task InsertAtDropAsync(string text) => InvokeEditorAsync("insertAtDrop", text);
+
+    // Places the cursor at the position and scrolls it to the top, for a link to a heading.
+    public Task RevealAsync(int position) => InvokeEditorAsync("reveal", position);
+
+    [Parameter]
+    public EventCallback<string> OnFollowLink { get; set; }
+
+    [JSInvokable]
+    public Task FollowLink(string link) => OnFollowLink.InvokeAsync(link);
+
+    [JSInvokable]
+    public string? WebAddressDropped(string address, string? droppedFileName, string? linkText) =>
+        DroppedFileLinks.ForWebAddress(address, droppedFileName, linkText);
+
+
+    private async Task InvokeEditorAsync(string method, params object?[] arguments)
+    {
+        if (editor is not null)
+        {
+            await editor.InvokeVoidAsync(method, arguments);
+        }
+    }
 
     public async Task FocusAsync()
     {
@@ -131,10 +210,49 @@
         }
 
         var state = EditorState.From(snapshot, isPreview: false);
-        contextMenu.Open(ContextMenus.Editor(state.IsInList), left, top, fromKeyboard, item => CommandAvailability.IsEnabled(item, state, Layout));
+        menuText = snapshot.Text;
+        menuMisspelling = await MisspellingAtAsync(snapshot);
+        var menu = ContextMenus.Editor(state.IsInList, menuMisspelling, SpellChecker.CanAddToProject(Note));
+        contextMenu.Open(menu, left, top, fromKeyboard, item => CommandAvailability.IsEnabled(item, state, Layout));
     }
 
-    private Task RunContextMenuCommandAsync(string command) => RunCommandAsync(command);
+    // The misspelled word at the cursor, or the one the selection covers exactly.
+    private async Task<Misspelling?> MisspellingAtAsync(EditorSnapshot snapshot)
+    {
+        var misspelling = await Spelling.AtAsync(Note, snapshot.Text, snapshot.SelectionFrom);
+        var isSelectionElsewhere = snapshot.SelectionFrom != snapshot.SelectionTo
+            && misspelling?.Range != new TextRange(snapshot.SelectionFrom, snapshot.SelectionTo);
+        return isSelectionElsewhere ? null : misspelling;
+    }
+
+    private async Task RunContextMenuCommandAsync(CommandRequest request)
+    {
+        if (menuMisspelling is not { } misspelling)
+        {
+            await RunCommandAsync(request.Command, request.Arguments);
+            return;
+        }
+
+        switch (request.Command)
+        {
+            case Commands.ReplaceMisspelling when request.Arguments is string replacement:
+                var start = misspelling.Range.Start;
+                await ApplyEditAsync(new TextEdit(start, misspelling.Range.End, replacement, Cursor: start + replacement.Length), menuText);
+                break;
+            case Commands.AddToDictionary:
+                await Spelling.AddToProgramWordsAsync(misspelling);
+                break;
+            case Commands.AddToProjectDictionary:
+                await Spelling.AddToProjectWordsAsync(Note, misspelling);
+                break;
+            case Commands.IgnoreAllMisspellings:
+                Spelling.IgnoreAll(misspelling.Word);
+                break;
+            default:
+                await RunCommandAsync(request.Command, request.Arguments);
+                break;
+        }
+    }
 
     [JSInvokable]
     public SelectionEdit AddBlockquote(string text, int selectionFrom, int selectionTo) =>
@@ -200,13 +318,20 @@
             dragThreshold = Settings.DragThresholdPixels,
             dragScrollMargin = Settings.DragScrollMarginPixels,
             shortcuts = Shortcuts.EditorBindings(),
+            wordWrap = Preferences.WordWrap,
+            spellcheckDelay = SpellingConfiguration.CheckDelayMilliseconds,
+            clientId = Tab.Id,
+            version = Note.Text.Version,
         };
-        editor = await module.InvokeAsync<IJSObjectReference>("createEditor", container, InitialText, selfReference, options);
-        await FocusAsync();
+        editor = await module.InvokeAsync<IJSObjectReference>("createEditor", container, Note.Text.Text, selfReference, options);
+        await OnReady.InvokeAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
+        Spelling.WordsChanged -= OnSpellingChanged;
+        Note.Changed -= OnNoteChanged;
+        Note.Text.Updated -= OnTextUpdated;
         try
         {
             if (editor is not null)

@@ -63,10 +63,11 @@ The baseline passes. Most of the install size is the Windows SDK and WinUI libra
 | Need | Library | License |
 |---|---|---|
 | Markdown | [Markdig](https://github.com/xoofx/markdig), with custom extensions for this project's syntax | BSD-2-Clause |
-| Editor | [CodeMirror 6](https://codemirror.net/). It is lightweight and works well on mobile; Monaco does not. In-editor find uses its [`@codemirror/search`](https://github.com/codemirror/search) package. | MIT |
-| YAML | [YamlDotNet](https://github.com/aaubry/YamlDotNet) | MIT |
+| Editor | [CodeMirror 6](https://codemirror.net/). It is lightweight and works well on mobile; Monaco does not. In-editor find uses its [`@codemirror/search`](https://github.com/codemirror/search) package, and keeping several editors on one note uses [`@codemirror/collab`](https://github.com/codemirror/collab) 6.1.1 (installed in task 12). | MIT |
+| YAML | [YamlDotNet](https://github.com/aaubry/YamlDotNet) 18.1.1, installed in task 10 | MIT |
 | HTML sanitizing | [HtmlSanitizer](https://github.com/mganss/HtmlSanitizer) | MIT |
-| Spellcheck | [WeCantSpell.Hunspell](https://github.com/aarondandy/WeCantSpell.Hunspell), with Hunspell-format dictionaries. Each dictionary's license is checked separately. | MPL 1.1 / GPL 2.0 / LGPL 2.1, inherited from Hunspell |
+| Spellcheck | [WeCantSpell.Hunspell](https://github.com/aarondandy/WeCantSpell.Hunspell) 6.0.3, installed in task 11, with Hunspell-format dictionaries. Each dictionary's license is checked separately. | MPL 1.1 / GPL 2.0 / LGPL 2.1, inherited from Hunspell |
+| US English dictionary | [en_US Hunspell dictionary](https://wordlist.aspell.net/dicts/) from SCOWL, release 2026.02.25, bundled in task 11 | SCOWL's permissive notice; the affix file is under Geoff Kuenning's BSD-style license |
 | DOCX export | [DocumentFormat.OpenXml](https://github.com/dotnet/Open-XML-SDK) | MIT |
 | XLSX export | [ClosedXML](https://github.com/ClosedXML/ClosedXML) | MIT |
 | PDF export | WebView2's print-to-PDF, so no extra dependency | — |
@@ -135,11 +136,14 @@ LF was chosen as the default because it renders correctly on the most platforms:
 
 When an existing file's line endings differ from the configured setting, saving it asks the user whether to convert them. The prompt has a "Do not ask again" checkbox that remembers the answer. Many users don't use version control and won't care, while for those who do, a conversion rewrites every line of the file.
 
+A file with mixed line endings matches neither setting, and the editor works in LF internally, so it can't be kept as it is. Saving it asks which ending to use: LF, CRLF, or Default (the user's or project's setting). "Do not ask again" remembers that choice for every mixed file. Answers are remembered in `state.yaml`.
+
 ### Saving
 
 - Every save writes to a temporary file, then renames it over the original. A crash can't leave a half-written file.
 - When Auto Save is on, a file is saved after a pause in typing (about one second, set in the environment file), when the user switches tabs, when the window loses focus, and when the app closes.
 - Auto Save also has a maximum interval: if a file has unsaved changes and has not been saved within that interval, it is saved even while the user is still typing. This limits what a crash during long, uninterrupted typing can lose.
+- Auto Save skips untitled notes, which have no path yet. Their recovery copy protects them instead, even when Auto Save is on.
 - **Recovery copies** (optional) protect unsaved work when Auto Save is off. Each copy is written on the same schedule, but to the user's application data directory, never over the file itself. Keeping copies out of the project keeps the project root clean and keeps crash files out of syncing and version control. After a crash, the next launch offers to restore them. A copy is deleted when its file is saved normally or closed without saving.
 - The settings below can be set as program settings, and a project setting overrides each one. Their defaults are in the environment file.
 
@@ -154,6 +158,85 @@ When an existing file's line endings differ from the configured setting, saving 
 
 A future cloud backend will need its own, longer delay.
 
+### Opening and saving
+
+Each note opens in a tab (see [Tabs](#tabs)). What waits for projects is listed in plan.md ("File handling until projects exist").
+
+- **File menu:** New Note, Open File, Open Recent File, Save (Ctrl + S), Save As, Save All (Ctrl + Shift + S; the same as Save while one note is open), Auto Save, and Project Settings. Open Recent Project keeps its list but stays disabled until the explorer exists.
+- **Open File** offers Markdown (`*.md`, `*.markdown`), Text (`*.txt`), and All Files. A file that isn't valid UTF-8 opens read-only with a warning: its unreadable characters are shown as replacement characters, Save is disabled so the original isn't damaged, and Save As still works.
+- **Shortcuts:** Ctrl + S (Save) and Ctrl + Shift + S (Save All), as in concept.md; Ctrl + T and Ctrl + N open a new tab. Open File has none.
+- **Settings items:** File > Settings is renamed App Settings, to tell it apart from the new Project Settings item placed just before it.
+- **Unsaved changes:** opening or creating another note, closing the window, or exiting asks Save, Don't Save, or Cancel first.
+- **Open Recent File and Open Recent Project** are separate submenus, each keeping the most recent entries (the count is in the environment file). Entries show their full path, numbered, with 1 to 9 as access keys. Choosing a file that no longer exists says so and removes it from the list. Open Recent File ends with Clear Recent Files after a separator; with no recent files it still opens, showing only "No recent files", which can't be chosen (a message item, `MenuItem.Message`; decided by the engineer in task 12).
+- **Removing recent files** (decided by the engineer in task 12): the new-tab page lists the same recent files, each with a ✕ that removes it (shown while its row is hovered or focused, like a tab's ✕), and Clear Recent Files below the list. The File menu has no ✕ of its own. Removing or clearing doesn't ask, and changes both places, since both read the one list in `state.yaml`. Nothing remembers a removal: opening the file again adds it back. A "Show Recent Files" program setting waits for App Settings (see plan.md).
+- **Window title:** the note's title (see [Titles](#titles)), with a ● while it has unsaved changes.
+- **Dropped files** insert a Markdown link to the file at the drop point; they aren't opened. The path is relative to the note's folder, with spaces encoded as `%20`. Image files (png, jpg, jpeg, gif, svg, webp) get image syntax, `![name](path)`; copying them into the media folder waits for the image drag-and-drop task. Dropping onto an untitled note offers to save it first, since there is no folder to be relative to; declining inserts nothing. Several files dropped together insert one link per line. A file on another drive has no relative path, so it gets an absolute `file:///` link (see plan.md for exports).
+- **File > Auto Save** changes the setting where the open note gets it (decided by the engineer in task 12, replacing a disabled item). When the note's project sets `saving.autoSave`, it changes the project's value, and the project keeps its own value even when it matches the program setting (decided by the engineer), unlike the Project Settings page, which removes an override equal to what's inherited. Otherwise it changes the program setting (`settings.yaml`). The check shows the value that applies to the note.
+- **Changes from other programs:** the open file is watched. If it changes on disk and the note has no unsaved changes, it's reloaded. If it has unsaved changes, the user is asked whether to reload (losing them) or keep their version, which overwrites the outside changes on the next save. If the file is deleted or renamed, the note stays open, is marked unsaved, and a message says the file is gone; Save recreates it at its old path.
+- **After a crash,** only the newest recovery copy is offered. Older copies are left alone; reviewing them waits for the side panel (see plan.md).
+- **Remembered between sessions:** Word Wrap and zoom in `settings.yaml`, Status Bar visibility in `state.yaml` (window layout), as in [file-structure.md](file-structure.md#user-application-data).
+
+How it's built:
+
+- **`NoteDocument`** (`Bugadillo.Core/Documents`) is one open note: its text, its file, and every decision about them (what to ask, when to save, which line endings to write). `OpenNotes` (app-wide) keeps one `NoteDocument` per open file, shared by every tab and window showing it. `Workspace` (`Bugadillo.Core/Tabs`, one per window) holds the window's tabs and the window-wide work: the window title, the unsaved-changes check on closing, Save All, saving when the window loses focus, dropped files, and offering a recovery copy at start. The host supplies only the window, the system file dialogs, a file watcher, and dropped files, through interfaces in `Bugadillo.Core/Hosting`, so the logic is tested with fakes.
+- **The text lives in C#** (`SharedText`, decided by the engineer in task 12), so several editors can show one note: a duplicate tab, a split, or another window. Each editor is a client in [@codemirror/collab](https://codemirror.net/examples/collab/)'s protocol (`sync.js`): it pushes its edits with the version it last saw, and `SharedText` accepts them only if no other editor's came first. Otherwise the editor pulls the others' edits, collab fits its own after them, and it pushes again. `SharedText` applies CodeMirror's change format (`ChangeSetJson`) to its copy and asks every editor to pull. Edits from other editors are marked remote, so they aren't in that tab's undo history (Ctrl + Z undoes the tab's own edits), and features that react to typing, such as footnote clean-up, skip them. Loading a file replaces the text as an update every editor receives. Every accepted update is kept for the note's lifetime; dropping old ones once every editor has them is possible later if it's ever needed.
+- **Unsaved changes** are worked out in `SharedText`, by comparing its text with the text last saved, so undoing back to the saved text clears the ●.
+- **Timing:** `SaveScheduler` is plain timekeeping (a pause as long as the delay, or the maximum interval since the first unwritten change); each `NoteDocument` arms one timer from it. The title is refreshed on the same schedule, not on every keystroke.
+- **Saving** writes a temporary file beside the note and moves it over the note. Files are read and written as UTF-8, keeping a byte-order mark if the file had one. The editor works in LF; endings are converted on save.
+- **Outside changes:** the watcher's events are only hints. The file is read and compared with what the app last read or wrote, so the app's own saves (which arrive as a rename onto the note) don't count.
+- **File dialogs** use the classic Windows dialogs (`GetOpenFileName` and `GetSaveFileName` in comdlg32) rather than WinRT's pickers, which can't show named filters such as "Markdown (*.md, *.markdown)".
+- **Dropped files:** the page can't see file paths, so `fileDrop.js` sends the files to the host with WebView2's `postMessageWithAdditionalObjects`, the host reads their paths, and `Workspace` answers with the links, which the active tab's editor inserts where the files were dropped.
+  - MAUI creates its Windows WebView2 control with `AllowDrop` off, which blocks every drop from outside the app, so `MainPage` turns it on. MAUI 10.0.120 turns it on itself ([dotnet/maui#37904](https://github.com/dotnet/maui/pull/37904)); the line is harmless after that.
+  - While a drag is over the editor, the browser keeps the file list empty, so `dragover` checks the drag's types for "Files" instead. Only the `drop` event has the files.
+  - Files dragged from a WinForms test program reach `dragover` but never `drop`; files dragged from Explorer work. Test drops with Explorer.
+- **Web addresses dropped from a browser** (decided by the engineer after task 10) become web links, not links to the temporary file the browser attaches to the drag.
+  - `fileDrop.js` checks the drag's `text/uri-list` first. If it holds an address that isn't a `file:` address or a page of the app itself (a link dragged out of the preview), the address goes to .NET instead of the files.
+  - `DroppedFileLinks.ForWebAddress` returns `[title](address)` for http, https and mailto addresses. It returns `![alt](address)` for images, which the preview loads from the web; nothing is saved locally. For any other address it returns null, and the editor inserts the drag's plain text.
+  - The title is the link's text, or the image's alt text, taken from the drag's `text/html`; `DOMParser` reads it without running anything. Otherwise it's the attached file's name without `.url` or `.download`, or the image file's name. With no title, the address is inserted as `<address>`.
+  - What Edge puts on a drag, observed in the app:
+
+    | Dragged | Attached file | `text/html` |
+    |---|---|---|
+    | A link in a page | none | `<a href="…">link text</a>` |
+    | An image | a copy, e.g. `photo.png` | `<img src="…" alt="…">` |
+    | The address bar icon | `<page title>.download` | none |
+
+  - Firefox wasn't observed: a fresh test profile stops at a first-run terms prompt. Its address and title rules are expected to work the same, but this is unconfirmed.
+- **Following links** (decided by the engineer after task 10):
+  - **How:** clicking a link in the preview follows it. In the editor, Ctrl + click follows it, as in VS Code and Word, and a plain click places the cursor. While Ctrl is held, the link under the pointer is underlined and shows a hand cursor (`linkFollow.js`). That covers inline links, images, reference links, and `<…>` autolinks. Footnote references look like links to the parser and are skipped.
+  - **Only Markdown link syntax makes a link** (decided by the engineer after task 10). Bare addresses (`https://…`, `www.…`, `name@example.com`) stay plain text in both views, because `<…>` already marks an address as a link. Neither the preview's Markdig pipeline (no `UseAutoLinks`) nor the editor's parser (no GFM `Autolink` extension) looks for them.
+  - **Email:** `<name@example.com>` and `[text](mailto:name@example.com)` both open the default mail program. `[text](name@example.com)` is a relative file link under CommonMark, so a long-form email link needs `mailto:`.
+  - **What a link does** (`NoteLinks` classifies it, `LinkFollower` acts on it):
+    - Web and email links open in the default browser or mail program.
+    - Notes (`.md`, `.markdown`) open in a new tab beside the link's tab, or switch to a tab in the window already showing them. A `#heading` part scrolls to that heading: the preview scrolls to the heading's element, and the editor puts the cursor on the heading's line. Headings are found by the preview's GitHub-style identifiers (`HeadingAnchors`). A missing heading shows a message.
+    - Other files open in their default program, and folders open in Explorer (`IShellLauncher`, which is a shell execute in the host).
+    - Programs and scripts (`.exe`, `.bat`, `.ps1`, `.lnk`, `.msi`, and the rest of `NoteLinks.ProgramExtensions`) ask "Run a Program?" first, with Cancel as the default, because a shared note could link to one.
+    - Other schemes (for example `ms-settings:` or `javascript:`) aren't followed, since they can start programs, and show a message.
+    - Missing files show a message.
+  - **Relative links** are relative to the note's folder. In an untitled note, following one asks to save the note first.
+  - **Preview clicks** are caught by `preview.js` on the document pane, so Blazor doesn't treat a relative link as one of its own pages. Links to an element of the preview itself (headings, footnotes) scroll at once without involving .NET.
+- **Local images in the preview** (decided by the engineer: any image path the note uses, including other drives):
+  - The page is served from the app's own origin and can't load files from disk. While sanitizing, `MarkdownRenderer` rewrites a local image's address (Markdown or HTML `<img>`) to `https://local-image.bugadillo/?path=…` (`LocalImages`).
+  - The host's `LocalImageServer` answers those requests through WebView2's `WebResourceRequested`, only for image requests and only for image file types. Anything else gets a 403, and an unreadable file gets a 404.
+  - Web images load as before. In an untitled note, relative images can't be resolved and show as broken.
+  - `file:` links are allowed through the sanitizer so they can be clicked; the page never loads them itself.
+- **Settings files** are read as YAML trees (`YamlSettingsFile`) rather than into classes, so keys the app doesn't know yet survive a rewrite. A value that isn't valid is skipped and logged, and the next layer's value is used (project, then program, then the environment file's default).
+- **Startup:** `settings.yaml` and `state.yaml` are loaded before the window opens, on a worker thread. Waiting on the UI thread for a read that resumes on the UI thread deadlocked startup in testing.
+
+### Project Settings
+
+File > Project Settings shows a settings page in the document pane, in place of the note, sectioned like the `project.bdproj` schema. It lists only the settings the app uses so far; others are added as their features arrive. A setting has a description only when its label doesn't explain it. Settings that only apply with Auto Save say so in their label (for example, "Auto save delay after typing stops (milliseconds)"), as decided by the engineer. Each change applies and is written at once. Rewriting the file keeps keys the page doesn't show, but drops comments, because YamlDotNet doesn't preserve them (accepted by the engineer). A close button (×), pinned to the page's upper-right corner so scrolling doesn't move it, and Esc return to the note, with its cursor and undo history intact. While the page is showing, the Edit and Insert commands and Toggle Preview are disabled, as in the preview; File commands still work. Opening, creating, or restoring a note closes the page. A note opened while the preview is showing is shown in the preview.
+
+Defaults are shown without moving the controls (the engineer's choice, replacing per-setting Reset buttons, which shifted the inputs). A setting's default is what the project would inherit: the app's `settings.yaml` value if it sets one, otherwise the built-in default.
+
+- **Dropdowns** start with a "Default (…)" option naming the default; choosing it removes the setting from the project file.
+- **Checkboxes** show "Default: On" or "Default: Off" in muted text after the description. Setting one back to its default removes it from the project file, so the project follows later changes to the default (the engineer's choice over storing it explicitly).
+- **Number boxes** show "Default: …" the same way and are empty when the project doesn't set them, with the default as greyed placeholder text. Clearing the box removes the setting.
+- Any value equal to the default is removed rather than stored, whichever control set it, and the control then shows it as the default.
+- **Restore All Defaults** at the bottom of the page asks first (Cancel is the default button), then removes every setting the page knows from the project file, including invalid values, and keeps everything else. It's disabled when the project sets nothing.
+
+The project file is created next to the open note the first time a setting is changed from its default. An untitled note is saved first, so the file has a folder to go in. A note uses only a `project.bdproj` in its own folder.
+
 ### Front matter
 
 Note metadata uses Jekyll-style YAML front matter (a `---` block at the top of the file). This keeps files readable by other Markdown tools. Front matter holds:
@@ -162,6 +245,7 @@ Note metadata uses Jekyll-style YAML front matter (a `---` block at the top of t
 - `template`: the path of the template a note is generated from.
 - Template property values.
 - Filter state for tables inside the note.
+- `spellcheck: true` or `false`: the note's own spellcheck setting, written by View > Spellcheck (see [Spellcheck](#spellcheck)).
 
 The exact formats are in [file-structure.md](file-structure.md).
 
@@ -175,15 +259,15 @@ Security-sensitive decisions, such as which files or projects are trusted to run
 
 ### Titles
 
-A note's title is its first H1. A templated note's title is the first template property mapped to an H1. If there is no title, the filename without its extension is used.
+A note's title is its first heading, in document order, at or above the lowest title heading level (`notes.lowestTitleHeadingLevel`, H1 to H6; by default H6, so any heading counts). Headings below that level are skipped rather than ending the search, so with a level of 3, a note starting with an H4 and then an H2 takes the H2. The level is a project setting, so a project whose notes keep their H1s for sections can limit titles to H1. The title is worked out again when the settings change, for example when the note's project file loads. A templated note follows the same rule: its title is the first template property used in a heading at or above that level (decided by the engineer after task 10). If there is no title, the filename without its extension is used.
 
 ### Edit and preview
 
 The default is a toggle between edit mode and preview mode. A setting offers a split view showing both side by side.
 
 **Implementation:**
-- **Editor:** CodeMirror 6, assembled from individual packages (`state`, `view`, `commands`, `language`, `lang-markdown`, `search`) rather than its `basicSetup`, which adds line numbers, code folding, and autocomplete that a notes editor doesn't need. The browser's own spellcheck is turned off in the editor; spellcheck is its own task.
-- **Preview:** rendered in C# by `MarkdownRenderer`. Markdig converts the Markdown with front matter skipped, pipe tables, bare-URL links, and GitHub-style heading anchors. HtmlSanitizer then cleans the result. The extra syntax (highlight, footnotes, and so on) is added in its own task.
+- **Editor:** CodeMirror 6, assembled from individual packages (`state`, `view`, `commands`, `language`, `lang-markdown`, `search`) rather than its `basicSetup`, which adds line numbers, code folding, and autocomplete that a notes editor doesn't need. The browser's own spellcheck is turned off in the editor; Bugadillo's spellcheck is described under [Spellcheck](#spellcheck).
+- **Preview:** rendered in C# by `MarkdownRenderer`. Markdig converts the Markdown with front matter skipped, pipe tables, and GitHub-style heading anchors. Bare addresses aren't turned into links. HtmlSanitizer then cleans the result. The extra syntax (highlight, footnotes, and so on) is added in its own task.
 - **Markdown inside HTML:** as in CommonMark, the content of an HTML block (for example, lines inside `<div>…</div>`) is raw HTML, and Markdown in it isn't rendered. There are two ways to use Markdown inside HTML:
   - CommonMark's own way: blank lines between the tags and the Markdown.
   - A `markdown` attribute on the opening tag, for example `<div class="aside" markdown>`. A value isn't needed (`markdown="1"`, as used by PHP Markdown Extra, also works). It suits tools that wrap text without blank lines.
@@ -211,14 +295,15 @@ The default is a toggle between edit mode and preview mode. A setting offers a s
 | Insert > Table | Asks for the size in a dialog: rows (including the header) and columns, up to `Editor:TableSizeLimit` (100). The toolbar button offers a grid instead, `Editor:TablePickerSize` cells square (8). The table goes on a blank current line, or after the current line, with a blank line on each side, and the cursor lands in the first header cell. `MarkdownTables` in C#. |
 | Insert > Footnote | Inserts a footnote after the selection, exactly as typing `[^` does. |
 | Insert > Blockquote | Adds `> ` to each line the selection touches, or to the current line. It only adds: quoted lines gain another level. Blank lines among several get `>` alone, so the quote continues without trailing spaces. `Blockquotes` in C#. |
-| View > Word Wrap | Turns line wrapping on or off. On by default; not saved yet. |
+| View > Word Wrap | Turns line wrapping on or off. On by default, and remembered in `settings.yaml`. |
+| View > Spellcheck | Turns spellcheck on or off for the open note, in its front matter. See [Spellcheck](#spellcheck). |
 
 ### Keyboard shortcuts
 
 - **One registry.** `Shortcuts` in `Bugadillo.Core/Keyboard` lists every command shortcut: the command name, its scope, and its keys. The first key is the one shown in menus (for example, Redo is labeled Ctrl+Y and also bound to Ctrl+Shift+Z). Menu items take their shortcut labels from this list.
 - **Scopes:**
   - `Editor`: bound in CodeMirror's keymap, so they work while the editor has focus. The editor receives the list from C# when it's created and binds each command name to the function of the same name in `commands.js`, the map that menus and toolbar buttons run as well.
-  - `Application`: work wherever focus is. `shortcuts.js` listens for key presses before any element sees them and calls `Shell.RunCommand`, which passes the command to `ApplicationCommands`. Zoom is the only one so far; tabs, saving, and the explorer will add more.
+  - `Application`: work wherever focus is. `shortcuts.js` listens for key presses before any element sees them and calls `Shell.RunCommand`, which passes the command to `ApplicationCommands`. Zoom, Save (Ctrl + S), and Save All (Ctrl + Shift + S) so far; tabs and the explorer will add more.
   - `Native`: cut, copy, and paste, which the web view handles itself. They're in the registry only for their labels.
 - **Explicit keymap.** CodeMirror's `defaultKeymap` isn't used, because it binds keys the app will need: Alt+L, Alt+A, and Alt+U would block Alt + letter menu access, and Ctrl+I, Ctrl+[ and Ctrl+], Ctrl+Shift+K, and Ctrl+M are taken too. `keymap.js` instead lists the movement and editing keys the spec asks for (arrows, Ctrl + arrows, Home and End, Ctrl+Home and Ctrl+End, Page Up and Page Down, Backspace and Delete, Ctrl+Backspace and Ctrl+Delete, Enter, and Tab). Updating CodeMirror can't add bindings silently.
 - **Home** goes to the start of the line's text, then to the start of the line, as the spec requires. With word wrap, it goes to the start of the visual line first.
@@ -231,7 +316,7 @@ Edit > Clear Formatting removes Markdown formatting from the selection, or from 
 - **Inline formatting is removed only inside the selection:** bold, italic, strikethrough, highlight, subscript, superscript, and inline code lose their delimiters; links become their text; images become their alt text; autolinks (`<https://…>`) lose their brackets; HTML tags are removed, keeping the text between them; hard line breaks become soft.
 - **Partly selected formatting** closes just outside the selection: `**ab [cd** ef]` becomes `**ab** cd ef`, and `[ab](u)` with `b` selected becomes `[a](u)b`. A delimiter put back at the selection's edge moves away from it past spaces and removed text, so it stays valid Markdown (a closing `**` can't follow a space). If that leaves the formatting outside the selection empty, its other delimiter is removed instead. Nested formatting resolves from the inside out. An image is replaced whole even when only partly selected.
 - **Block formatting applies to every line the selection touches:** heading markers (including a setext underline), list and task markers with the list's indentation (so nested items can't become code), and quote markers are removed. Horizontal rules and page breaks (`\\\`) are removed as lines. Indented code loses the four spaces that made it code.
-- **Structures that can't survive being split are cleared whole when touched:** a fenced code block loses both fences and keeps its content; a table becomes one line per row, with each cell's formatting cleared and the cells separated by spaces or tabs (`clearFormatting.tableCellSeparator` in the README).
+- **Structures that can't survive being split are cleared whole when touched:** a fenced code block loses both fences and keeps its content; a table becomes one line per row, with each cell's formatting cleared and the cells separated by a single space, spaces that keep the columns aligned, or tabs (`clearFormatting.tableCellSeparator` in the README). Aligned columns measure text with `DisplayWidth`, which counts East Asian wide characters and emoji as two columns, as monospaced fonts show them; it uses the main blocks of Unicode's East Asian Width classes rather than the full table.
 - **Kept as they are:** comments, front matter, link reference definitions (`[id]: url`), backslash escapes, and entities. Unescaping `\*` could create formatting rather than remove it.
 - **Footnotes:** if the section has footnote references, a dialog asks whether to keep them, remove the references, or inline each footnote's text in parentheses (`word (the note)`). An empty definition inlines as nothing. Definitions are kept in every case; footnote clean-up then handles any orphaned by the change, as with any edit.
 - **Known limitation:** a block inside an HTML element with the `markdown` attribute is seen as raw HTML here, so Clear Formatting removes its tags but not the Markdown formatting inside it.
@@ -282,9 +367,21 @@ Ctrl + F opens a find bar at the top of the editor; Ctrl + H opens it with the r
 - **Undo in the bar:** after Replace or Replace All, Ctrl + Z and Ctrl + Y in the bar undo and redo in the note. After typing in a field, they act on that field, as in any text box. Undo and redo therefore have two bindings each in `keymap.js`: one for the editor, and one scoped to the find bar that doesn't prevent the browser's default, so a field's own undo still works when the bar hasn't changed the note.
 - **Tab order:** the expand button, the find field, the replace field (when showing), the find options, previous and next, the replace row's buttons, and the close button last. The close button sits at the far right of the bar.
 
+### Spellcheck
+
+Misspelled words in the editor get a wavy red underline (`--misspelling-underline`). The preview isn't checked. Decided by the engineer in task 11:
+
+- **Library and dictionary:** [WeCantSpell.Hunspell](https://github.com/aarondandy/WeCantSpell.Hunspell) 6.0.3, a pure .NET port of Hunspell, so no native library is needed on any platform. The US English dictionary is the official en_US Hunspell dictionary from [SCOWL](https://wordlist.aspell.net/dicts/) (release 2026.02.25, size 60, the default). Hunspell dictionaries exist for most languages, which leaves room for more later. The `.aff` and `.dic` files are embedded in `Bugadillo.Core` (`Spelling/Dictionaries/`), and their README, which holds the license, is copied to `Licenses/` in the app's output. Each language is listed in `SpellingLanguages`.
+- **Where checking happens:** C#, like the other text rules. `spellcheck.js` sends the whole note to `SpellChecker` once at load and then `Spelling:CheckDelayMilliseconds` (500 ms) after typing stops. It shows the answer only if the note hasn't changed meanwhile, and the underlines move with edits until then. Answers from Hunspell are cached per word.
+- **What's checked:** `SpellingScanner` finds words: letters, marks, and digits, with apostrophes (straight or curly) inside a word. Hyphenated words are checked as their parts. A word right after an apostrophe is correct with or without it, since the apostrophe may belong to the word (`'tis`) or open a quote (`'quoted'`); the underline covers only the word (decided by the engineer after task 11's review). Never checked: code, link and image targets and titles, reference labels and definitions, `<…>` autolinks, HTML tags (the text between them is checked), footnote labels, and plain numbers. Five settings skip more: words with digits (on by default), words in all capitals, HTML comments, front matter, and web and email addresses written as plain text (all off). Markdown inside `markdown` HTML blocks is parsed as Markdown, through `MarkdownInHtml`'s position map.
+- **Settings:** `spellcheck.*` project settings, with program defaults in `settings.yaml`, like the other settings. The language is a setting with one choice (`en-US`) for now.
+- **A note's own setting:** View > Spellcheck writes `spellcheck: false` or `spellcheck: true` into the note's front matter, creating the front matter if needed. It's a normal edit, so it can be undone, and the note needs saving. It wins over the project and program settings. Toggling back to the project's value keeps the explicit line, so later project changes never affect that note. The menu item's check mark shows whether the note is checked, whichever setting decides it.
+- **When the project or program setting changes** while a note with its own, different setting is open, the note keeps its setting, and a notice above the document says so. A note whose own value matches the new value gets no notice, since nothing about it changed (decided by the engineer after task 11's review). The notice reads: "This note has its own spellcheck setting, so it wasn't changed." It's followed by a link, "Remove this note's setting", which removes the line (and the front matter, if nothing else is left in it). The notice also has a ✕ to dismiss it, and it goes away when the note is reloaded. `NoteDocument.SpellcheckSettingChanged` reports only changes while the note is open; loading its project when it opens isn't a change. Project Settings also refreshes every other open note in the same folder, which counts as a change for them.
+- **Right-click menu on a misspelled word:** up to `Spelling:SuggestionLimit` (6) suggestions, without access keys, as in Windows ("No Suggestions" when there are none); then Add to Dictionary, Add to Project Dictionary (only for a saved note), and Ignore All; then the usual items. The word under the cursor counts, or a selection that covers exactly one misspelled word. Choosing a suggestion puts the cursor after the new word, as in Word and VS Code (decided by the engineer); otherwise CodeMirror would move a cursor inside the word to its start.
+- **Added words:** Add to Dictionary writes to `dictionary.txt` in the user data folder, for every note. Add to Project Dictionary writes to `.bdproj/dictionary.txt` beside the note's project file. The engineer chose to collect project data files other than `project.bdproj` in the `.bdproj/` folder. Both lists are UTF-8, one word per line, and are re-read when they change, so removing a word by editing the file works without a restart. A manager for them waits for App Settings. As in Hunspell, a word added in lowercase also matches when capitalized or in all capitals; the first letter counts, so `'tis` also matches `'Tis`. Adding a word that follows an apostrophe asks which form to save. The dialog has only its title (the Add command's name) and the two forms as written, `'Tis` and `Tis`, as links like the Sort dialog's, with the ✕ to cancel (decided by the engineer). The form without the apostrophe is the default, so a quote mark isn't saved by accident. Ignore All ignores the word without the apostrophe, which covers both forms. Ignore All isn't saved; it lasts until Bugadillo closes.
 ### Zoom
 
-Ctrl + Plus, Ctrl + Minus, and Ctrl + 0 zoom the document pane's text (the editor and the preview), not the rest of the window. Steps and limits are in the environment file's `Zoom` section: 10% steps from 50% to 300% by default. Invalid values (a step that isn't positive, or a range that doesn't include 100%) are logged, and the defaults are used. The zoom level belongs to the window (`DocumentZoom` is a scoped service) and isn't saved yet. The project explorer will get its own scale, as the spec describes.
+Ctrl + Plus, Ctrl + Minus, and Ctrl + 0 zoom the document pane's text (the editor and the preview), not the rest of the window. Steps and limits are in the environment file's `Zoom` section: 10% steps from 50% to 300% by default. Invalid values (a step that isn't positive, or a range that doesn't include 100%) are logged, and the defaults are used. The zoom level belongs to the window (`DocumentZoom` is a scoped service) and is remembered in `settings.yaml`. The project explorer will get its own scale, as the spec describes.
 
 ### Atypical Markdown syntax
 
@@ -388,10 +485,20 @@ The Timeline view is deferred until properties have data types, so that it can b
 
 ## Tabs
 
-- Pinned tabs move to the front of the tab list and can be closed like any other tab.
-- The tab context menu includes **Close Unpinned**.
-- **Select All Tabs** is deferred until tab grouping is added (see [plan.md](../plan.md)).
+Built in task 12, in three stages the engineer reviews in turn (see plan.md): tabs in one window, then split groups, then multiple windows. Stage 1 is built.
 
+- **The strip** (`TabStrip`) shows each tab's title, scrolling sideways when the tabs don't fit; the wheel scrolls it and the active tab is kept in view (`tabs.js`). The ✕ shows on hover. An unsaved tab shows ● in its place until hovered. Pinned tabs sit at the front and show a pin, which unpins when clicked. Dragging reorders tabs (by pointer events, since native drag and drop doesn't finish in WebView2); pinned and unpinned tabs each stay in their own part of the strip. While dragging, a copy of the tab follows the pointer, the tab itself fades, and a vertical line marks where it will land. The line follows the same pinned rule as the drop. The ● is drawn as a circle rather than typed, so it sits centered whatever the font.
+- **Kinds of tab:** a note, the new-tab page, and Project Settings. Each tab keeps its own `DocumentPane`, hidden while inactive, so its editor keeps its cursor, scroll, undo history, and edit or preview mode.
+- **Double-clicking the strip's empty space** past the tabs opens a new-tab page at the end of the strip (decided by the engineer in task 12), unlike Ctrl + T, which opens it after the active tab. Double-clicking a tab does nothing.
+- **The new-tab page** (Ctrl + T, Ctrl + N, File > New Tab) offers New Note, New View (disabled until views exist), Open File, and recent files. It's centered in the pane and scrolls when the window is too small. A recent file shows its name, then its folder; a folder too long to fit is cut at the start, so its end shows. A note opened while it's showing takes its place. A window starts with one, and shows one when its last tab closes.
+- **Opening:** a note opens in a tab after the active one, or the window switches to a tab already showing it. A note open in several tabs or windows is one shared note (see "The text lives in C#" above).
+- **Closing:** closing the active tab shows the most recently used tab in its strip. A note's last tab asks about unsaved changes as before. Closing several tabs at once (Close All, Close Others, to the Left or Right, Close Unpinned), closing the window, or Exit asks once, listing every unsaved note, with Save All, Don't Save, and Cancel; a note that can't be saved stops the close. Pinned tabs close like any other.
+- **Project Settings** opens in its own tab, once per project folder. Until projects can be opened (task 13), it belongs to the note it was opened from and closes with that note's last tab.
+- **Reopen Closed Tab** (Ctrl + Shift + T) reopens the most recently closed note or Project Settings tab whose note still exists.
+- **Keys:** Ctrl + Tab and Ctrl + Shift + Tab go through tabs in most-recently-used order without changing that order until Ctrl is released; Ctrl + Page Up and Ctrl + Page Down go through the strip in order, wrapping around. Ctrl + W or Ctrl + F4 closes the active tab.
+- **The tab menu:** New Tab, Close All Tabs, Close Other Tabs, Close Tabs to the Right, Close Tabs to the Left, Close Unpinned, Pin or Unpin Tab, Duplicate Tab (notes only), Select All Tabs (deferred until tab grouping, see plan.md), Split Right/Left/Up/Down (stage 2), and Move to New Window (stage 3).
+- **Auto Save when switching tabs** (`saving.saveOnTabSwitch`, on by default) saves a note with unsaved changes when another tab becomes active, if Auto Save is on.
+- **File > Close File** closes the active tab.
 ## Status Bar
 
 The footer shows:
@@ -404,14 +511,14 @@ The footer shows:
 - `OVER` when Insert mode is off
 - warnings, such as conflicting folder stylesheets
 
-View > Status Bar hides and shows it (`WindowLayout`). It's shown by default; the choice isn't saved until program settings exist.
+View > Status Bar hides and shows it (`WindowLayout`). It's shown by default, and the choice is remembered in `state.yaml`.
 
 ## Toolbar and Menus
 
 The window header holds the menu bar on the left and the toolbar buttons in the center, as concept.md's "Header Toolbars" section describes. The menus and buttons are defined as data in `Bugadillo.Core/Menus` (`MenuBar`, `Toolbar`) and drawn by `AppMenuBar` and `ToolbarButtons`.
 
-- **Placeholders:** an item or button without a command is a feature that isn't built yet. It's shown disabled, with the tooltip "Not available yet", and keyboard navigation skips it. A submenu made only of placeholders (Open Recent, the export menus) is a placeholder too. The View button's menu of views is all placeholders, so the button is disabled.
-- **Access keys** are marked in the item's text with `&` (`E&xit`), as in Windows, and are underlined while the menus are used from the keyboard. Tests check that every item has one and that no menu repeats a letter.
+- **Placeholders:** an item or button without a command is a feature that isn't built yet. It's shown disabled, with the tooltip "Not available yet", and keyboard navigation skips it. A submenu made only of placeholders (Open Recent Project, the export menus) is a placeholder too. A message item, such as "No recent files", isn't a placeholder: it can't be chosen and has no tooltip, but its submenu opens. The View button's menu of views is all placeholders, so the button is disabled.
+- **Access keys** are marked in the item's text with `&` (`E&xit`), as in Windows, and `&&` stands for a literal `&` (recent file paths use it). They are underlined while the menus are used from the keyboard. Tests check that every item has one and that no menu repeats a letter, except in the File menu, which ran out of letters in task 10: the engineer approved Save sharing S with Project Settings, and Export Project sharing J with Open Recent Project. Pressing a shared letter moves between the items that use it.
 - **Keyboard:**
   - Alt pressed and released on its own enters the menu bar, focusing File and showing the access keys; pressing it again leaves.
   - Alt + a menu's letter opens that menu.
@@ -419,11 +526,15 @@ The window header holds the menu bar on the left and the toolbar buttons in the 
   - In a menu, Up and Down move (skipping separators and disabled items, and wrapping), Home and End jump to the ends, Right opens a submenu (or moves to the next menu), Left closes a submenu (or moves to the previous menu), Enter or Space chooses, and Esc closes one level at a time. A letter chooses the item with that access key, or moves between items sharing it.
   - Tab closes the menus.
   - The logic is `MenuNavigator` in C#; `menus.js` catches the keys, because Alt has to be seen before the editor or the web view acts on it, and a key's default must be prevented as it's pressed.
-- **Pointer:** clicking a menu opens or closes it, hovering over another menu while one is open switches to it, hovering over a submenu opens it, and clicking outside closes everything.
+- **Pointer:** clicking a menu opens or closes it, hovering over another menu while one is open switches to it, hovering over a submenu opens it, and clicking outside closes everything. Hovering over items follows pointer movement (`mousemove`), not `mouseenter`: when a menu scrolls under a still pointer, Chromium sends `mouseenter` for the item now under it, which would take the highlight away from the keyboard.
 - **Focus** returns to where it was before the menus took it, once they close. A command from the editor's menus then runs in the editor, which takes focus back. The menu bar is not a Tab stop, as in Windows: it's reached with Alt or the mouse.
 - **State:** each time the menus open, they ask the editor for a snapshot (text, selection, undo and redo depth, word wrap), and `CommandAvailability` decides what is enabled and checked. Undo and Redo follow the history, Comment and Uncomment follow the selection, toggles show their state, and every text command is disabled while the preview is shown.
-- **Command routing:** menus, buttons, and application shortcuts all go through `Shell.RunCommandAsync`. Window commands (zoom, Status Bar, Exit) run in `ApplicationCommands`, Toggle Preview in `DocumentPane`, and everything else in the editor, by name, through `commands.js`. Commands whose edit is computed in C# (comment, sort, clear formatting, quotes, tables) call back into `MarkdownEditor`, and the editor applies the result as one undo step if the note hasn't changed meanwhile, as footnote edits do.
-- **Staying on screen:** a submenu that would pass the window's right edge opens to the left, a context menu that would pass it moves left, and a menu that would pass the bottom moves up (`keepMenusInView` in `menus.js`). The shifts are CSS custom properties, which inherit, so every menu is given its own value, zero when it fits; otherwise a submenu would repeat its parent's shift and open above its item.
+- **Command routing:** menus, buttons, and application shortcuts all go through `Shell.RunCommandAsync`. File and tab commands run in `Workspace` (Save and Save As in the active tab's `NoteDocument`), window commands (zoom, Status Bar, Exit) in `ApplicationCommands` (Exit after `Workspace` asks about unsaved changes), Toggle Preview and Toggle Spellcheck in the active tab's `DocumentPane`, and everything else in the editor, by name, through `commands.js`. Commands whose edit is computed in C# (comment, sort, clear formatting, quotes, tables) call back into `MarkdownEditor`, and the editor applies the result as one undo step if the note hasn't changed meanwhile, as footnote edits do.
+- **Staying in the window:** menus are HTML inside the web view, so they can't extend past the window, unlike Notepad's native Windows menus. The engineer chose VS Code's approach instead (after task 10): a menu that doesn't fit scrolls, and its scroll bar shows only then. Native menus were rejected because they'd need a second renderer for each platform and for the future web app, which has the same limit.
+  - `keepMenusInView` in `menus.js` places every menu after each render, and again when a menu scrolls or the window resizes. Menus are `position: fixed`, so a scrolling menu doesn't clip its submenus. They're hidden until placed, so they don't flash at an unplaced position.
+  - A top-level menu opens below its anchor (the menu bar button, or the pointer for a context menu). If it only fits above, it opens above, as Windows context menus do. If it fits on neither side, it takes the side with more room and scrolls, so a menu bar menu never covers the bar.
+  - A submenu opens beside its item, lined up with it, or to the left when there's no room on the right. It moves up as far as needed, and scrolls only when it's taller than the window.
+  - A menu's full height is measured from its content (`scrollHeight`), not by lifting its height cap. Lifting the cap, even briefly, clamps the scroll position of a menu that is already scrolled, which left keyboard navigation one item short of the bottom.
 - **Shared drawing:** `MenuList` draws every menu, from the bar or a context menu, and owns the menu styles (`MenuList.razor.css`) and the rule for where keyboard focus goes (`MenuList.FocusSelector`).
 - **Toolbar buttons** are View (views of the current item), Toggle Preview (pressed while the preview is shown), Insert Table (a grid of sizes: arrow keys or the pointer choose, Enter or a click inserts, Esc closes), Insert Footnote, and Bookmark. Insert buttons are disabled in the preview.
 - **Icons** are Lucide SVGs drawn as a CSS mask over the text color, so they follow the theme. `Icon.razor` passes the file to the stylesheet as a `--icon` custom property, and that URL must be root-absolute (`/_content/...`). WebView2 resolves a relative `url()` inside a custom property against the stylesheet that uses it, which is the UI library's bundle under `/_content/Bugadillo.UI/`, not the page, so a relative path silently draws nothing.
@@ -432,14 +543,14 @@ The window header holds the menu bar on the left and the toolbar buttons in the 
 
 Right-clicking the editor, or pressing the Menu key or Shift + F10 in it, opens the editor's own menu instead of the browser's. Context menus are defined in `ContextMenus` (`Bugadillo.Core/Menus`) and drawn by `ContextMenu`, which reuses `MenuList` and `MenuNavigator`. The navigator treats a context menu as a bar with one hidden menu, so Esc in its top menu closes it and Left and Right don't switch menus.
 
-- **Editor menu:** Undo, Redo, Cut, Copy, Paste, Clear Formatting, Comment, Uncomment, Select All, and Sort, enabled by the same `CommandAvailability` rules as the Edit menu.
+- **Editor menu:** Undo, Redo, Cut, Copy, Paste, Clear Formatting, Comment, Uncomment, Select All, and Sort, enabled by the same `CommandAvailability` rules as the Edit menu. On a misspelled word, suggestions and the spelling actions come first (see [Spellcheck](#spellcheck)). The chosen item's argument (a suggestion) goes back with its command.
 - **Sort:** outside a list, Sort offers A-Z and Z-A, the same commands as Edit > Sort. When the selection or cursor touches a list (found by Markdig), it offers instead Shallow Sort (top level only) and Deep Sort (every level), each with A-Z and Z-A, and Custom Sort..., which asks in a dialog for the number of levels, counted from the top (at most as many as the list has), and offers Sort A-Z, Sort Z-A, and Cancel. These list sorts act on the selected lines, or with no selection on the whole list around the cursor rather than the whole note. Every sort follows the rules in [Sorting](#sorting), including its dialog when the lines span mixed blocks.
 - **Opening:** at the pointer for a right-click, which first moves the cursor there if it's outside the selection, as in Windows text boxes; at the cursor for the keyboard, with the first item highlighted and access keys underlined. `contextMenu.js` catches both and calls `MarkdownEditor.OpenContextMenu`, which takes an editor snapshot so the menu reflects that moment. The browser also sends its own contextmenu event after the Menu key; one arriving within 500 ms of the key is ignored, so the menu doesn't open twice.
 - **Not covered:** the find panel's text boxes and the preview keep the browser's menu.
 
 ### Dialogs
 
-`DialogService` in `Bugadillo.Core/Dialogs` shows one dialog at a time: a caller awaits `ShowAsync` with a `DialogRequest` (title, an optional message, choices, optional number fields and checkboxes, and a layout), and the window's `DialogHost` draws it. A null answer means it was cancelled. Esc cancels. Enter chooses the default choice unless a button has focus, in which case the button handles Enter itself; otherwise the keypress would pick the default before the focused button's click. Number fields are clamped to their range.
+`DialogService` in `Bugadillo.Core/Dialogs` shows one dialog at a time: a caller awaits `ShowAsync` with a `DialogRequest` (title, an optional message, choices, optional number fields and checkboxes, and a layout), and the window's `DialogHost` draws it. A null answer means it was cancelled. Esc cancels. Enter chooses the default choice unless a button has focus, in which case the button handles Enter itself; otherwise the keypress would pick the default before the focused button's click. Number fields are clamped to their range. When a dialog opens, focus goes to its first field, otherwise its default choice, otherwise its first choice. These are tried in that order, rather than taking whichever comes first on the page, which once put focus on Reload instead of the default Keep My Version.
 
 - **Layouts:** `Buttons` puts the choices in a row of buttons at the bottom, with Cancel as one of the choices. `Links` puts each choice on its own line as a link and replaces Cancel with a close button (×) in the upper right. Links suit a dialog whose choices are the answer itself, such as Sort's; buttons suit a form that is filled in and confirmed.
 - **Checkboxes** sit in one evenly spaced row while it fits, and one per line otherwise, never split across lines part way. CSS can't make that all-or-nothing choice when the threshold depends on the labels, so `wwwroot/layout.js` (`keepOnOneLine`) checks whether the row overflows when it opens and when the window resizes, and adds the `stacked` class if it does. Focus moves into the dialog when it opens and returns to where it was when it closes. Tab isn't confined to the dialog yet; that waits for the focus work recorded in plan.md. Dialogs can also have checkboxes. The dialogs so far are Clear Formatting's footnote question, Insert Table's size, Custom Sort's levels, and Sort's question about mixed blocks (`EditingDialogs`).
@@ -456,4 +567,4 @@ In addition to the formats in concept.md, files, folders, and projects can be ex
 
 ## Licensing
 
-The project is released under the MIT license. Permissive dependencies (MIT, BSD, Apache) are preferred. LGPL dependencies are acceptable if they are used unmodified and dynamically linked, so that users can replace them. They must not be merged into a single-file executable. The licenses and notices of all dependencies are distributed with the application.
+The project is released under the MIT license. Permissive dependencies (MIT, BSD, Apache) are preferred. LGPL dependencies are acceptable if they are used unmodified and dynamically linked, so that users can replace them. They must not be merged into a single-file executable. The licenses and notices of all dependencies are distributed with the application. Bundled data counts too: the en_US spellcheck dictionary's README, which holds the SCOWL notice and the affix file's BSD-style license, is copied to `Licenses/` in the app's output.

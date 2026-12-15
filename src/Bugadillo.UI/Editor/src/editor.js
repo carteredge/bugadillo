@@ -12,6 +12,12 @@ import { dragMove } from "./dragMove.js";
 import { editorCommands } from "./commands.js";
 import { isWordWrapping, wordWrap } from "./wordWrap.js";
 import { contextMenu } from "./contextMenu.js";
+import { fileDrop } from "./fileDrop.js";
+import { linkFollowing } from "./linkFollow.js";
+import { spellcheck } from "./spellcheck.js";
+import { sync } from "./sync.js";
+
+const defaultSpellcheckDelay = 500;
 
 const theme = EditorView.theme({
     "&": {
@@ -32,30 +38,49 @@ const theme = EditorView.theme({
     },
 });
 
+// One tab's editor on a note. The text and its version come from the note's central copy in C#, which `sync`
+// keeps it in step with; options.clientId names this tab to it.
 export function createEditor(parent, text, dotnet, options) {
     const commands = editorCommands(dotnet);
-    const view = new EditorView({
-        parent,
-        state: EditorState.create({
-            doc: text,
-            extensions: [
-                history(),
-                drawSelection(),
-                wordWrap,
-                markdown({ extensions: markdownExtensions }),
-                syntaxHighlighting(extraSyntaxHighlighting),
-                syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-                footnotes(dotnet, options.footnoteCleanupDelay),
-                findPanel(shortcutLabels(options.shortcuts), dotnet, options.findMatchCountLimit),
-                lineSelectionMargin,
-                dragMove({ dragThreshold: options.dragThreshold, scrollMargin: options.dragScrollMargin }),
-                keymap.of(editorKeymap(options.shortcuts, commands)),
-                contextMenu(dotnet),
-                EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Note text" }),
-                theme,
-            ],
-        }),
+    const spelling = spellcheck(text => dotnet.invokeMethodAsync("CheckSpelling", text), options.spellcheckDelay ?? defaultSpellcheckDelay);
+    const drop = fileDrop(
+        options.postDroppedFiles,
+        (address, droppedFileName, linkText) => dotnet.invokeMethodAsync("WebAddressDropped", address, droppedFileName, linkText),
+    );
+    const synced = sync(
+        {
+            push: (version, updates) => dotnet.invokeMethodAsync("PushUpdates", version, updates),
+            pull: version => dotnet.invokeMethodAsync("PullUpdates", version),
+        },
+        options.version ?? 0,
+        options.clientId,
+    );
+
+    const state = EditorState.create({
+        doc: text,
+        extensions: [
+            history(),
+            drawSelection(),
+            wordWrap(options.wordWrap ?? true),
+            markdown({ extensions: markdownExtensions }),
+            syntaxHighlighting(extraSyntaxHighlighting),
+            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+            footnotes(dotnet, options.footnoteCleanupDelay),
+            findPanel(shortcutLabels(options.shortcuts), dotnet, options.findMatchCountLimit),
+            lineSelectionMargin,
+            linkFollowing(url => dotnet.invokeMethodAsync("FollowLink", url)),
+            dragMove({ dragThreshold: options.dragThreshold, scrollMargin: options.dragScrollMargin }),
+            keymap.of(editorKeymap(options.shortcuts, commands)),
+            contextMenu(dotnet),
+            synced.extension,
+            drop.extension,
+            spelling.extension,
+            EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Note text" }),
+            theme,
+        ],
     });
+
+    const view = new EditorView({ parent, state });
 
     // Menus and toolbar buttons take focus, so the editor gets it back before a command runs.
     function runCommand(name, args) {
@@ -68,12 +93,33 @@ export function createEditor(parent, text, dotnet, options) {
         view.focus();
         return command(view, args ?? undefined);
     }
-
     return {
         getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
         remeasure: () => view.requestMeasure(),
         runCommand,
+        pullUpdates: () => synced.pull(),
+        insertAtDrop: insertedText => drop.insertAtDrop(view, insertedText),
+        recheckSpelling: () => spelling.recheck(),
+        // Applied only if the note is still the text C# worked from, as one undo step. With a cursor, the cursor
+        // moves there; without one, it moves with the edit.
+        applyEdit: (edit, expectedText) => {
+            if (view.state.doc.toString() !== expectedText) {
+                return false;
+            }
+
+            view.dispatch({
+                changes: { from: edit.from, to: edit.to, insert: edit.insert },
+                selection: edit.cursor == null ? undefined : { anchor: edit.cursor },
+                userEvent: "input",
+            });
+            return true;
+        },
+        reveal: position => {
+            const anchor = Math.min(position, view.state.doc.length);
+            view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start" }) });
+            view.focus();
+        },
         snapshot: () => ({
             text: view.state.doc.toString(),
             selectionFrom: view.state.selection.main.from,

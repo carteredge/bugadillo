@@ -9,12 +9,15 @@ public sealed class ContextMenuTests : UiTestContext
     private static readonly MenuItem Menu = MenuItem.Submenu("Test",
         MenuItem.Action("Cu&t", Commands.Cut),
         MenuItem.Action("&Later"),
-        MenuItem.Submenu("&Sort", MenuItem.Action("&A-Z", Commands.SortAscending), MenuItem.Action("&Z-A", Commands.SortDescending)));
+        MenuItem.Submenu("&Sort", MenuItem.Action("&A-Z", Commands.SortAscending), MenuItem.Action("&Z-A", Commands.SortDescending)),
+        MenuItem.Action("&Word", Commands.ReplaceMisspelling, argument: "word"));
 
-    private readonly List<string> commands = [];
+    private readonly List<CommandRequest> requests = [];
+
+    private IEnumerable<string> RunCommands => requests.Select(request => request.Command);
 
     private IRenderedComponent<ContextMenu> RenderMenu() =>
-        Render<ContextMenu>(parameters => parameters.Add(menu => menu.OnCommand, command => commands.Add(command)));
+        Render<ContextMenu>(parameters => parameters.Add(menu => menu.OnCommand, request => requests.Add(request)));
 
     private static async Task OpenAsync(IRenderedComponent<ContextMenu> menu, bool fromKeyboard = false) =>
         await menu.InvokeAsync(() => menu.Instance.Open(Menu, 12.5, 40, fromKeyboard, item => !item.IsPlaceholder));
@@ -46,7 +49,7 @@ public sealed class ContextMenuTests : UiTestContext
 
         Assert.True(menu.Instance.IsOpen);
         Assert.Equal("left: 12.5px; top: 40px", menu.Find(".context-menu").GetAttribute("style"));
-        Assert.Equal(["Cut", "Later", "Sort"], menu.FindAll(".menu-label").Select(label => label.TextContent));
+        Assert.Equal(["Cut", "Later", "Sort", "Word"], menu.FindAll(".menu-label").Select(label => label.TextContent));
         Assert.Equal("true", Item(menu, "Later").GetAttribute("aria-disabled"));
         Assert.Empty(menu.FindAll(".access-key"));
         Assert.Equal(["[data-menu-list='0']"], FocusedSelectors());
@@ -73,9 +76,20 @@ public sealed class ContextMenuTests : UiTestContext
 
         Item(menu, "Cut").Click();
 
-        Assert.Equal([Commands.Cut], commands);
+        Assert.Equal([Commands.Cut], RunCommands);
         Assert.False(menu.Instance.IsOpen);
         Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "restoreFocus");
+    }
+
+    [Fact]
+    public async Task ClickingAnItem_PassesItsArgument()
+    {
+        var menu = RenderMenu();
+        await OpenAsync(menu);
+
+        Item(menu, "Word").Click();
+
+        Assert.Equal([new CommandRequest(Commands.ReplaceMisspelling, "word")], requests);
     }
 
     [Fact]
@@ -84,10 +98,10 @@ public sealed class ContextMenuTests : UiTestContext
         var menu = RenderMenu();
         await OpenAsync(menu);
 
-        Item(menu, "Sort").MouseEnter();
+        Item(menu, "Sort").MouseMove();
         Item(menu, "Z-A").Click();
 
-        Assert.Equal([Commands.SortDescending], commands);
+        Assert.Equal([Commands.SortDescending], RunCommands);
     }
 
     [Fact]
@@ -101,7 +115,7 @@ public sealed class ContextMenuTests : UiTestContext
 
         await menu.InvokeAsync(() => menu.Instance.HandleKey("Escape"));
         Assert.False(menu.Instance.IsOpen);
-        Assert.Empty(commands);
+        Assert.Empty(requests);
     }
 
     [Fact]
@@ -111,7 +125,7 @@ public sealed class ContextMenuTests : UiTestContext
 
         await menu.InvokeAsync(() => menu.Instance.HandleKey("Enter"));
 
-        Assert.Empty(commands);
+        Assert.Empty(requests);
     }
 
     [Fact]

@@ -18,7 +18,8 @@ public sealed class DocumentZoom(ZoomSettings settings)
 
     public void Reset() => SetPercent(DefaultPercent);
 
-    private void SetPercent(int percent)
+    // Kept within the limits, as zooming in and out is.
+    public void SetPercent(int percent)
     {
         var clamped = Math.Clamp(percent, limits.MinimumPercent, limits.MaximumPercent);
         if (clamped == Percent)

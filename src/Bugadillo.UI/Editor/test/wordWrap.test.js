@@ -4,7 +4,7 @@ import { createView } from "./helpers.js";
 
 describe("word wrap", () => {
     it("is on by default and toggles", () => {
-        const view = createView("text", [wordWrap]);
+        const view = createView("text", [wordWrap()]);
         expect(isWordWrapping(view.state)).toBe(true);
         expect(view.contentDOM.classList.contains("cm-lineWrapping")).toBe(true);
 

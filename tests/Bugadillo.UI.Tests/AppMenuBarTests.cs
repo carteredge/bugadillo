@@ -12,7 +12,7 @@ public sealed class AppMenuBarTests : UiTestContext
 
     private IRenderedComponent<AppMenuBar> RenderMenuBar(EditorState? state = null) =>
         Render<AppMenuBar>(parameters => parameters
-            .Add(menuBar => menuBar.OnCommand, command => commands.Add(command))
+            .Add(menuBar => menuBar.OnCommand, (CommandRequest request) => commands.Add(request.Command))
             .Add(menuBar => menuBar.GetEditorState, () => Task.FromResult(state ?? Editing)));
 
     private static IElement Item(IRenderedComponent<AppMenuBar> menuBar, string label) =>
@@ -20,6 +20,44 @@ public sealed class AppMenuBarTests : UiTestContext
 
     private static void OpenMenu(IRenderedComponent<AppMenuBar> menuBar, string label) =>
         menuBar.FindAll(".menu-bar-item").Single(button => button.TextContent == label).Click();
+
+    [Fact]
+    public void NewMenus_TakeEffectOnceTheMenusAreClosed_AndCarryArguments()
+    {
+        var requests = new List<CommandRequest>();
+        var menuBar = Render<AppMenuBar>(parameters => parameters
+            .Add(bar => bar.OnCommand, (CommandRequest request) => requests.Add(request))
+            .Add(bar => bar.GetEditorState, () => Task.FromResult(Editing)));
+        OpenMenu(menuBar, "File");
+
+        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"])));
+        Item(menuBar, "Open Recent File").Click();
+        Assert.Equal("true", Item(menuBar, "No recent files").GetAttribute("aria-disabled"));
+        Assert.Null(Item(menuBar, "No recent files").GetAttribute("title"));
+        Item(menuBar, "No recent files").Click();
+        Assert.Empty(requests);
+
+        OpenMenu(menuBar, "File");
+        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"])));
+        OpenMenu(menuBar, "File");
+        Item(menuBar, "Open Recent File").Click();
+        Item(menuBar, @"1 C:\a.md").Click();
+
+        Assert.Equal(new CommandRequest(Commands.OpenRecentFile, @"C:\a.md"), Assert.Single(requests));
+    }
+
+    [Fact]
+    public void DisabledItems_SayWhy()
+    {
+        var menuBar = Render<AppMenuBar>(parameters => parameters
+            .Add(bar => bar.GetEditorState, () => Task.FromResult(Editing))
+            .Add(bar => bar.GetFileStatus, () => FileStatus.Default with { IsReadOnly = true }));
+
+        OpenMenu(menuBar, "File");
+
+        Assert.Equal(FileStatus.ReadOnlyReason, Item(menuBar, "Save").GetAttribute("title"));
+        Assert.Null(Item(menuBar, "Save As...").GetAttribute("title"));
+    }
 
     [Fact]
     public void RendersTheMenusOnAMenuBar()
@@ -50,7 +88,7 @@ public sealed class AppMenuBarTests : UiTestContext
         var menuBar = RenderMenuBar();
         OpenMenu(menuBar, "File");
 
-        var newNote = Item(menuBar, "New Note");
+        var newNote = Item(menuBar, "New from Template...");
         Assert.Equal("true", newNote.GetAttribute("aria-disabled"));
         Assert.Equal(MenuList.NotAvailableYet, newNote.GetAttribute("title"));
         Assert.Null(Item(menuBar, "Exit").GetAttribute("aria-disabled"));
@@ -108,7 +146,7 @@ public sealed class AppMenuBarTests : UiTestContext
         var menuBar = RenderMenuBar();
         OpenMenu(menuBar, "File");
 
-        Item(menuBar, "New Note").Click();
+        Item(menuBar, "New from Template...").Click();
 
         Assert.Empty(commands);
         Assert.NotEmpty(menuBar.FindAll(".menu-popup"));
@@ -120,11 +158,25 @@ public sealed class AppMenuBarTests : UiTestContext
         var menuBar = RenderMenuBar();
         OpenMenu(menuBar, "Edit");
 
-        Item(menuBar, "Sort").MouseEnter();
+        Item(menuBar, "Sort").MouseMove();
 
         Assert.Equal("true", Item(menuBar, "Sort").GetAttribute("aria-expanded"));
         Item(menuBar, "Z-A").Click();
         Assert.Equal([Commands.SortDescending], commands);
+    }
+
+    [Fact]
+    public async Task MovingOverTheHighlightedItem_KeepsItsSubmenuAsItIs()
+    {
+        var menuBar = RenderMenuBar();
+        OpenMenu(menuBar, "Edit");
+        Item(menuBar, "Sort").MouseMove();
+        await menuBar.InvokeAsync(() => menuBar.Instance.HandleKey("ArrowDown"));
+        Assert.Contains("highlighted", Item(menuBar, "A-Z").ClassList);
+
+        Item(menuBar, "Sort").MouseMove();
+
+        Assert.Contains("highlighted", Item(menuBar, "A-Z").ClassList);
     }
 
     [Fact]

@@ -43,9 +43,14 @@ function registerMenu(dotnet, root) {
         }
     };
 
+    // Scrolling a menu moves the item its open submenu belongs to, and resizing changes the room menus have.
+    const reposition = () => keepMenusInView(root);
+
     document.addEventListener("mousedown", documentMousedown, true);
     root.addEventListener("keydown", menuKeydown);
     root.addEventListener("focusin", focusin);
+    root.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
 
     return {
         focus: selector => root.querySelector(selector)?.focus(),
@@ -62,6 +67,8 @@ function registerMenu(dotnet, root) {
             document.removeEventListener("mousedown", documentMousedown, true);
             root.removeEventListener("keydown", menuKeydown);
             root.removeEventListener("focusin", focusin);
+            root.removeEventListener("scroll", reposition, true);
+            window.removeEventListener("resize", reposition);
         },
     };
 }
@@ -110,25 +117,66 @@ export function registerMenuBar(dotnet, root, accessKeys) {
     };
 }
 
-// A submenu that would extend past the window's right edge opens to the left, and any other menu moves left.
-// A menu that would pass the bottom moves up. Menus are measured parent first, so a submenu is placed after its
-// parent has moved.
+// Menus are fixed-position, so a menu that scrolls doesn't clip its submenus, and are placed here after each
+// render. A top-level menu opens below its anchor (the menu bar button, or the pointer for a context menu), or
+// above it when only that fits, as in Windows; when neither fits, it takes the side with more room and scrolls. A
+// submenu opens beside its item, to the left when there's no room on the right, and is moved up as far as needed,
+// scrolling only when it's taller than the window. Scroll bars show only on menus that don't fit. Menus are placed
+// parent first, so a submenu follows its parent's final position.
 export function keepMenusInView(root) {
     for (const menu of root.querySelectorAll(".menu-popup")) {
-        // Custom properties inherit, so every menu gets its own value; a submenu must not repeat its parent's shift.
-        menu.classList.remove("opens-left");
-        menu.style.setProperty("--menu-shift-up", "0px");
-        menu.style.setProperty("--menu-shift-left", "0px");
-
-        const rect = menu.getBoundingClientRect();
-        if (rect.right > window.innerWidth && menu.classList.contains("submenu")) {
-            menu.classList.add("opens-left");
-        } else if (rect.right > window.innerWidth) {
-            menu.style.setProperty("--menu-shift-left", `${Math.min(rect.right - window.innerWidth, Math.max(rect.left, 0))}px`);
-        }
-
-        if (rect.bottom > window.innerHeight) {
-            menu.style.setProperty("--menu-shift-up", `${Math.min(rect.bottom - window.innerHeight, Math.max(rect.top, 0))}px`);
-        }
+        placeMenu(menu);
     }
+}
+
+function placeMenu(menu) {
+    const isSubmenu = menu.classList.contains("submenu");
+    const anchorElement = isSubmenu ? menu.parentElement.querySelector(".menu-item") : menu.parentElement;
+    const anchor = anchorElement.getBoundingClientRect();
+
+    // Moved to the corner to measure, so the window's edge doesn't narrow it. Its height cap is left alone while
+    // measuring: lowering and raising the cap would lose a scrolled menu's position.
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const size = menu.getBoundingClientRect();
+    const height = fullHeight(menu, size);
+
+    let left = isSubmenu ? anchor.right : anchor.left;
+    if (isSubmenu && left + size.width > window.innerWidth) {
+        left = anchor.left - size.width;
+    }
+
+    const { top, room } = isSubmenu
+        ? { top: clamp(anchor.top - firstItemOffset(menu), 0, window.innerHeight - Math.min(height, window.innerHeight)), room: window.innerHeight }
+        : belowOrAbove(anchor, height);
+    menu.style.maxHeight = `${room}px`;
+    menu.style.left = `${clamp(left, 0, window.innerWidth - size.width)}px`;
+    menu.style.top = `${top}px`;
+    menu.dataset.placed = "";
+}
+
+// The height a menu would have without a cap: its content plus its border.
+function fullHeight(menu, size) {
+    return Math.max(size.height, menu.scrollHeight + menu.offsetHeight - menu.clientHeight);
+}
+
+// Never covers the anchor, so a menu bar menu stays below the bar. Room is the height the menu may take.
+function belowOrAbove(anchor, height) {
+    const spaceBelow = window.innerHeight - anchor.bottom;
+    const spaceAbove = anchor.top;
+    if (height <= spaceBelow || (height > spaceAbove && spaceBelow >= spaceAbove)) {
+        return { top: anchor.bottom, room: spaceBelow };
+    }
+
+    return { top: Math.max(anchor.top - height, 0), room: spaceAbove };
+}
+
+// A submenu is raised by its padding and border, so its first item lines up with the item that opened it.
+function firstItemOffset(menu) {
+    const style = getComputedStyle(menu);
+    return (parseFloat(style.paddingTop) || 0) + (parseFloat(style.borderTopWidth) || 0);
+}
+
+function clamp(value, lowest, highest) {
+    return Math.max(lowest, Math.min(value, highest));
 }

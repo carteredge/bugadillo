@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.5" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,17 +23,11 @@
     <EditorSource Include="Editor\src\**\*.js;Editor\package.json;Editor\package-lock.json" />
   </ItemGroup>
 
-  <Target Name="RestoreEditorPackages"
-          BeforeTargets="BuildEditorBundle"
-          Inputs="Editor\package-lock.json"
-          Outputs="Editor\node_modules\.package-lock.json">
+  <Target Name="RestoreEditorPackages" BeforeTargets="BuildEditorBundle" Inputs="Editor\package-lock.json" Outputs="Editor\node_modules\.package-lock.json">
     <Exec Command="npm ci" WorkingDirectory="$(EditorDirectory)" />
   </Target>
 
-  <Target Name="BuildEditorBundle"
-          BeforeTargets="BeforeBuild"
-          Inputs="@(EditorSource)"
-          Outputs="$(EditorBundle)">
+  <Target Name="BuildEditorBundle" BeforeTargets="BeforeBuild" Inputs="@(EditorSource)" Outputs="$(EditorBundle)">
     <Exec Command="npm run build" WorkingDirectory="$(EditorDirectory)" />
   </Target>
 

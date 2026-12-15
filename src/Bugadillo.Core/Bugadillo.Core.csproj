@@ -13,6 +13,13 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="WeCantSpell.Hunspell" Version="6.0.3" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Spelling\Dictionaries\**\*.aff;Spelling\Dictionaries\**\*.dic" LogicalName="Dictionaries/%(Filename)%(Extension)" />
+    <None Include="Spelling\Dictionaries\**\README_*.txt" Link="Licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

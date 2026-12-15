@@ -142,3 +142,10 @@
 .dialog-button.default {
     border-color: var(--selection-accent-border);
 }
+
+.dialog-items {
+    max-height: 12rem;
+    margin: 0 0 0.75rem;
+    padding-left: 1.25rem;
+    overflow-y: auto;
+}

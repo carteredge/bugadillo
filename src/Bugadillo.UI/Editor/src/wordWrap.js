@@ -3,7 +3,9 @@ import { EditorView } from "@codemirror/view";
 
 const wrapping = new Compartment();
 
-export const wordWrap = wrapping.of(EditorView.lineWrapping);
+export function wordWrap(enabled = true) {
+    return wrapping.of(enabled ? EditorView.lineWrapping : []);
+}
 
 export function isWordWrapping(state) {
     return wrapping.get(state) === EditorView.lineWrapping;

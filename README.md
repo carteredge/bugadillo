@@ -12,7 +12,7 @@ The full product specification is [concept.md](concept.md).
 
 ## Status
 
-Early development. The app opens a window with a single untitled Markdown document that can be edited and previewed, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Most File items are placeholders: it can't open or save files yet. Progress is tracked in [tasks.md](tasks.md).
+Early development. The app edits and previews one Markdown note at a time, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Notes can be created, opened, and saved, with recent files, Auto Save, recovery copies after a crash, and a Project Settings page for the note's folder. Tabs, the project explorer, and the other File items come in later tasks. Progress is tracked in [tasks.md](tasks.md).
 
 ## Tech Stack
 
@@ -75,7 +75,13 @@ Any setting can be overridden with an environment variable that has the `BUGADIL
 | `BUGADILLO_LOGGING__MAXFILESIZEBYTES` | Size at which a log file rolls over to a new file | `1048576` |
 | `BUGADILLO_LOGGING__RETAINEDFILECOUNT` | Number of log files kept before the oldest is deleted | `5` |
 
+The `Saving` section holds the built-in defaults for the saving settings (Auto Save, its delay and maximum interval, saving on focus loss, recovery copies, and line endings), which a user's `settings.yaml` and a project's `project.bdproj` override. It also sets how many recent files are kept (`RecentItemLimit`) and the ranges the settings page accepts for the two times (`ShortestDelayMilliseconds` and so on).
+
+The `Spelling` section sets how long after typing stops the note is checked again (`CheckDelayMilliseconds`, 500) and how many suggestions the right-click menu shows for a misspelled word (`SuggestionLimit`, 6).
+
 Logs are written to `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\logs\`. The folder name comes from the publisher display name in `Platforms/Windows/Package.appxmanifest` and the `ApplicationId` in `Bugadillo.App.csproj`. Changing either one moves the app's data folder. After changing them, rebuild with `dotnet build --no-incremental`; an incremental build can keep the old values in the generated assembly info.
+
+The app's own files for a user (`settings.yaml`, `state.yaml`, recovery copies, and logs) are in `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\` on Windows; see [docs/file-structure.md](docs/file-structure.md#user-application-data). Delete `settings.yaml` and `state.yaml` to start from the defaults.
 
 ## Running Tests
 
@@ -105,7 +111,7 @@ npm test
 npm run coverage
 ```
 
-The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. It covers the editor's modules and the hand-written scripts in `src/Bugadillo.UI/wwwroot/` (menus, focus, shortcuts, and file-drop handling), but not the generated `editor.js`. `dotnet test` doesn't run these tests, so run both before submitting a change to the UI.
+The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. It covers the editor's modules and the hand-written scripts in `src/Bugadillo.UI/wwwroot/` (menus, focus, shortcuts, file-drop handling, preview links, and the tab strip), but not the generated `editor.js`. `dotnet test` doesn't run these tests, so run both before submitting a change to the UI.
 
 Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test/helpers.js` creates editors and a stand-in for the C# object (`fakeDotnet`) whose methods return canned results. jsdom has no layout engine: CodeMirror can't turn screen coordinates into text positions there, so tests that need pointer positions stub the view's `posAtCoords`, `coordsAtPos`, or `lineBlockAtHeight`. Visual behavior, such as how the find bar looks, still needs a manual check in the app.
 
@@ -120,15 +126,29 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 ├── src/
 │   ├── Bugadillo.Core/             Application logic. Plain .NET with no UI or MAUI references.
 │   │   ├── Configuration/          Loading environment files and binding settings
-│   │   ├── Dialogs/                The dialog service and the dialogs editing commands ask
+│   │   ├── Dialogs/                The dialog service and the dialogs editing and file commands ask
 │   │   ├── Display/                Document zoom and which parts of the window are shown
-│   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting)
+│   │   ├── Documents/              Open notes: NoteDocument (a note's text, file, Auto Save, recovery copies,
+│   │   │                           outside changes, and settings), SharedText (the central copy every editor syncs
+│   │   │                           with), ChangeSetJson, and OpenNotes (one shared note per file, for every window)
+│   │   ├── Files/                  File helpers: line endings, text files, titles, recent files, recovery copies,
+│   │   │                           dropped-file links, and following links (NoteLinks, LinkFollower, LocalImages)
+│   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting, the window,
+│   │   │                           file dialogs, file watching, dropped files, and opening links with Windows)
 │   │   ├── Keyboard/               The shortcut registry and application commands
 │   │   ├── Logging/                File logging and unhandled-exception logging
 │   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and the text
 │   │   │                           operations: footnotes, comments, sort, clear formatting, quotes, and tables
 │   │   ├── Menus/                  Menu and toolbar definitions, keyboard navigation, and command availability
-│   │   └── Search/                 Find and replace rules, such as preserving case
+│   │   ├── Search/                 Find and replace rules, such as preserving case
+│   │   ├── Tabs/                   A window's tabs (Workspace, TabGroup, Tab): opening, closing, switching, pinning,
+│   │   │                           duplicating, and the window-wide file commands
+│   │   ├── Spelling/               Spellcheck: which words are checked (SpellingScanner), the checker (SpellChecker),
+│   │   │                           added-word lists, a note's own setting in its front matter, and the bundled
+│   │   │                           Hunspell dictionaries with their licenses (Dictionaries/)
+│   │   └── Settings/               settings.yaml, state.yaml, and project.bdproj (read as YAML trees), the settings
+│   │                               catalog, how project, program, and built-in values combine, and remembered
+│   │                               preferences (zoom, Word Wrap, Status Bar)
 │   ├── Bugadillo.UI/               Razor components shared by every host
 │   │   ├── Editor/                 CodeMirror editor source and npm packages (bundled at build time)
 │   │   │   ├── src/                editor.js (setup), commands.js (every editor command by name), keymap.js (editor keys),
@@ -137,7 +157,8 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   │   │                       findPanel.js (find and replace bar), searchArea.js (find in selection),
 │   │   │   │                       replace.js (replace with preserve case), lineSelection.js (selecting lines from the
 │   │   │   │                       left margin), dragMove.js (moving dragged text), contextMenu.js (right-click
-│   │   │   │                       menu)
+│   │   │   │                       menu), sync.js (keeping editors on one note in step), fileDrop.js (dropped files),
+│   │   │                       linkFollow.js (Ctrl + click on links), spellcheck.js (misspelling underlines)
 │   │   │   ├── test/               Vitest tests for the editor's JavaScript and the scripts in wwwroot
 │   │   │   └── vitest.config.js    Test settings: jsdom, coverage thresholds
 │   │   ├── Shell.razor             Root component: the window layout, command routing, and application shortcuts
@@ -145,20 +166,26 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   ├── ContextMenu.razor       A right-click menu, drawn with MenuList.razor
 │   │   ├── ToolbarButtons.razor    The toolbar's center buttons, with TablePicker.razor (table size grid)
 │   │   ├── DialogHost.razor        Shows the dialog requested through DialogService
-│   │   ├── DocumentPane.razor      A document with its edit/preview modes and zoom
+│   │   ├── TabStrip.razor          The tab strip and the tab menu
+│   │   ├── DocumentPane.razor      One tab's content: a note with its edit/preview modes and zoom, the new-tab page
+│   │   │                           (NewTabPage.razor), or the Project Settings page
+│   │   ├── ProjectSettingsPage.razor The settings page for the note's project file
 │   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor and the C# methods its JavaScript calls
 │   │   ├── Icon.razor              An icon from wwwroot/icons, drawn in the text color
 │   │   └── wwwroot/                Static assets served to the web view: the generated editor.js; shortcuts.js,
-│   │                               menus.js, focus.js, and layout.js (not bundled); and icons/ (Lucide icons and
+│   │                               menus.js, focus.js, layout.js, preview.js (links in the preview), and tabs.js (the tab strip), which
+│   │                               aren't bundled; and icons/ (Lucide icons and
 │   │                               their license)
 │   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
 │       ├── Environment/            Environment settings files
-│       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting)
-│       ├── Platforms/Windows/      Windows entry point and WebView2 settings
+│       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting, the
+│       │                           window, file watching, dropped files), plus the Windows shell launcher and the
+│       │                           server for local images in the preview
+│       ├── Platforms/Windows/      Windows entry point, WebView2 settings, and the open and save dialogs
 │       ├── Resources/              App icon and splash screen
 │       └── wwwroot/                Host page (index.html) and global CSS, including the color variables
 ├── tests/
-│   ├── Bugadillo.Core.Tests/       xUnit tests for Bugadillo.Core
+│   ├── Bugadillo.Core.Tests/       xUnit tests for Bugadillo.Core; Fakes/ holds stand-ins for the host services, also
 │   └── Bugadillo.UI.Tests/         bUnit tests for the Razor components
 ├── docs/
 │   ├── design.md                   Design and architecture decisions
@@ -178,9 +205,9 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 - **Editor features** (CodeMirror extensions and commands) go in `Bugadillo.UI/Editor/src/`. Keep text-processing logic in C# in `Bugadillo.Core` where possible, and call it from the editor, so it can be unit tested.
 - **Commands**: add the name to `Commands` in `Bugadillo.Core/Keyboard/Shortcuts.cs`. An editor command also needs a function with the same name in `editorCommands` in `Editor/src/commands.js`; a window command is handled in `ApplicationCommands`. If it should be disabled in some states, add that to `CommandAvailability`.
 - **Keyboard shortcuts**: add the command's keys to `Shortcuts.All`, with a scope (`Editor` or `Application`). A test checks that no key is bound twice. See [docs/design.md](docs/design.md#keyboard-shortcuts).
-- **Menu items and toolbar buttons**: add them to `MenuBar.Menus`, `ContextMenus`, or `Toolbar.Buttons` in `Bugadillo.Core/Menus/`. Mark the access key with `&` before its letter; tests check that every item has one and that none repeats within a menu. An item without a command is shown disabled as a placeholder. Shortcut labels come from the shortcut registry automatically. Toolbar icons are SVG files in `Bugadillo.UI/wwwroot/icons/`; to add one, copy it from the same [Lucide](https://lucide.dev/) release (see `icons/LICENSE.txt`) or draw it in the same style (24 × 24, 2-pixel strokes).
-- **Dialogs**: describe the dialog as a `DialogRequest` (in `Bugadillo.Core/Dialogs/`, next to `EditingDialogs`) and `await DialogService.ShowAsync(...)`. The window's `DialogHost` shows it; a null answer means it was cancelled.
-- **Host services** (file access, clipboard): define the interface in `Bugadillo.Core/Hosting/`, then implement it in `Bugadillo.App/Hosting/` if MAUI's cross-platform APIs cover it, or in `Bugadillo.App/Platforms/<Platform>/` if it needs platform code. Register it in `MauiProgram.cs`, and add a fake to `UiTestContext` for component tests.
+- **Menu items and toolbar buttons**: add them to `MenuBar.Menus`, `ContextMenus`, or `Toolbar.Buttons` in `Bugadillo.Core/Menus/`. Mark the access key with `&` before its letter, and write `&&` for a literal `&`; tests check that every item has one and that none repeats within a menu, apart from the shared keys the engineer approved in the File menu (listed in the test). An item without a command is shown disabled as a placeholder. Shortcut labels come from the shortcut registry automatically. Toolbar icons are SVG files in `Bugadillo.UI/wwwroot/icons/`; to add one, copy it from the same [Lucide](https://lucide.dev/) release (see `icons/LICENSE.txt`) or draw it in the same style (24 × 24, 2-pixel strokes).
+- **Dialogs**: describe the dialog as a `DialogRequest` (in `Bugadillo.Core/Dialogs/`, next to `EditingDialogs` and `FileDialogs`) and `await DialogService.ShowAsync(...)`. The window's `DialogHost` shows it; a null answer means it was cancelled. In Core tests, `DialogAnswers` (in `tests/Bugadillo.Core.Tests/Fakes/`) answers dialogs as they open.
+- **Host services** (file dialogs, clipboard, the window): define the interface in `Bugadillo.Core/Hosting/`, then implement it in `Bugadillo.App/Hosting/` if MAUI's cross-platform APIs cover it, or in `Bugadillo.App/Platforms/<Platform>/` if it needs platform code. Register it in `MauiProgram.cs`. Add a fake to `tests/Bugadillo.Core.Tests/Fakes/FileHandlingFakes.cs` (shared with the UI tests) and register it in `UiTestContext`.
 - **Tunable constants**: create a settings class in `Bugadillo.Core` with a `SectionName` constant and default values. Add its section to `environment.json`, then read it in `MauiProgram.cs` with `SettingsReader.Read<T>`.
 
 ## Project Settings Reference
@@ -214,16 +241,31 @@ The new reference gets the commented definition's old number when it's back in i
 
 When a label is reused, only the reference or definition that was actually removed counts. Its own partner is affected, and other footnotes with the same label aren't. See [design.md](docs/design.md#atypical-markdown-syntax) for how reused labels pair up.
 
+### `spellcheck.*`
+
+| Key | Effect | Default |
+|---|---|---|
+| `spellcheck.enabled` | Underlines misspelled words in the editor. A note's own `spellcheck: true` or `spellcheck: false` front matter, written by View > Spellcheck, wins over this. | `true` |
+| `spellcheck.language` | The dictionary used. Only `en-US` (English, United States) is bundled. | `en-US` |
+| `spellcheck.skipWordsWithDigits` | Skips words containing digits, such as `v2` or `3rd`. Plain numbers are always skipped. | `true` |
+| `spellcheck.skipAllCaps` | Skips words in all capitals, such as acronyms. | `false` |
+| `spellcheck.skipComments` | Skips text inside `<!-- -->` comments. | `false` |
+| `spellcheck.skipFrontMatter` | Skips the YAML front matter at the top of a note. | `false` |
+| `spellcheck.skipAddresses` | Skips web addresses, `www.` addresses, and email addresses written as plain text. | `false` |
+
+Code, link and image targets and titles, reference labels and definitions, `<…>` autolinks, HTML tags, and footnote labels are never checked.
+
+Words added from the right-click menu go to `dictionary.txt` in the user application data folder (Add to Dictionary) or `.bdproj/dictionary.txt` in the note's folder (Add to Project Dictionary). Both are plain UTF-8 files with one word per line; edit them by hand to remove a word, and the change is picked up without restarting. Ignore All lasts until Bugadillo closes.
+
 ### `clearFormatting.tableCellSeparator`
 
 How Edit > Clear Formatting separates a table's cells when it turns the table into plain lines (one line per row).
 
 | Value | Effect |
 |---|---|
-| `space` (default) | Cells are separated by one space, as the text reads in the preview. |
+| `space` (default) | Single Space: cells are separated by one space, as the text reads in the preview. |
+| `aligned` | Spaces (Aligned): each cell is padded with spaces to its column's widest cell, with two spaces between columns, so the rows still line up as columns in a monospaced font. Columns follow the table's alignment markers (`--:` right, `:-:` centered, otherwise left). East Asian wide characters and emoji count as two columns. Trailing spaces are trimmed. |
 | `tab` | Cells are separated by a tab, so pasting the lines into a spreadsheet keeps the columns. |
-
-Until project settings exist (file handling task), the editor uses the default.
 
 ### `exports.restartFootnoteNumbering`
 

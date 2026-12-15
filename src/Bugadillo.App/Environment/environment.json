@@ -14,9 +14,27 @@
     "TablePickerSize": 8,
     "TableSizeLimit": 100
   },
+  "Spelling": {
+    "CheckDelayMilliseconds": 500,
+    "SuggestionLimit": 6
+  },
   "Zoom": {
     "MinimumPercent": 50,
     "MaximumPercent": 300,
     "StepPercent": 10
+  },
+  "Saving": {
+    "AutoSave": false,
+    "DelayMilliseconds": 1000,
+    "MaximumIntervalSeconds": 60,
+    "SaveOnFocusLoss": true,
+    "SaveOnTabSwitch": true,
+    "RecoveryCopies": true,
+    "LineEnding": "lf",
+    "RecentItemLimit": 10,
+    "ShortestDelayMilliseconds": 100,
+    "LongestDelayMilliseconds": 60000,
+    "ShortestMaximumIntervalSeconds": 1,
+    "LongestMaximumIntervalSeconds": 3600
   }
 }

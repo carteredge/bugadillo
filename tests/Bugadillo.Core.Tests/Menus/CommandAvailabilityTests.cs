@@ -38,6 +38,8 @@ public sealed class CommandAvailabilityTests
 
         Assert.True(CommandAvailability.For(Commands.TogglePreview, Previewing, layout).Checked);
         Assert.True(CommandAvailability.For(Commands.ToggleWordWrap, Editing, layout).Checked);
+        Assert.Equal(new CommandStatus(true, true), CommandAvailability.For(Commands.ToggleSpellcheck, Editing with { Spellcheck = true }, layout));
+        Assert.Equal(new CommandStatus(false, false), CommandAvailability.For(Commands.ToggleSpellcheck, Editing with { IsOtherPage = true }, layout));
         Assert.False(CommandAvailability.For(Commands.ToggleStatusBar, Editing, layout).Checked);
         Assert.Null(CommandAvailability.For(Commands.Undo, Editing, layout).Checked);
     }
@@ -74,5 +76,58 @@ public sealed class CommandAvailabilityTests
     {
         Assert.False(EditorState.Unavailable.CanUndo);
         Assert.False(EditorState.Unavailable.CanComment);
+    }
+
+    [Theory]
+    [InlineData(Commands.Undo, false)]
+    [InlineData(Commands.InsertTable, false)]
+    [InlineData(Commands.TogglePreview, false)]
+    [InlineData(Commands.Save, false)]
+    [InlineData(Commands.SaveAs, false)]
+    [InlineData(Commands.ProjectSettings, false)]
+    [InlineData(Commands.SaveAll, true)]
+    [InlineData(Commands.ZoomIn, true)]
+    public void For_OnAPageOtherThanANote_DisablesEditingAndSaving(string command, bool enabled) =>
+        Assert.Equal(enabled, CommandAvailability.For(command, Editing with { IsOtherPage = true }, new WindowLayout()).Enabled);
+
+    [Fact]
+    public void Save_IsDisabledForAReadOnlyFile_AndSaysWhy()
+    {
+        var readOnly = FileStatus.Default with { IsReadOnly = true };
+
+        var save = CommandAvailability.For(Commands.Save, Editing, new WindowLayout(), readOnly);
+
+        Assert.False(save.Enabled);
+        Assert.Equal(FileStatus.ReadOnlyReason, save.Reason);
+        Assert.True(CommandAvailability.For(Commands.SaveAll, Editing, new WindowLayout(), readOnly).Enabled);
+        Assert.True(CommandAvailability.For(Commands.SaveAs, Editing, new WindowLayout(), readOnly).Enabled);
+        Assert.Null(CommandAvailability.For(Commands.Save, Editing, new WindowLayout()).Reason);
+    }
+
+    [Fact]
+    public void AutoSave_ShowsItsState_AndIsAlwaysEnabled()
+    {
+        var on = CommandAvailability.For(Commands.ToggleAutoSave, Editing, new WindowLayout(), FileStatus.Default with { AutoSave = true });
+
+        Assert.Equal(new CommandStatus(true, true), on);
+        Assert.Equal(new CommandStatus(true, false), CommandAvailability.For(Commands.ToggleAutoSave, Editing, new WindowLayout()));
+    }
+
+    [Fact]
+    public void ASubmenuWithAMessage_Opens_ThoughTheMessageCantBeChosen()
+    {
+        var recent = MenuBar.Create([])[0].Items.Single(item => item.Label == "Open Recent File");
+
+        Assert.True(CommandAvailability.IsEnabled(recent, Editing, new WindowLayout()));
+        Assert.False(CommandAvailability.IsEnabled(recent.Items[0], Editing, new WindowLayout()));
+    }
+
+    [Fact]
+    public void IsEnabled_PassesTheFileStatusToSubmenus()
+    {
+        var submenu = MenuItem.Submenu("&Files", MenuItem.Action("&Save", Commands.Save));
+
+        Assert.False(CommandAvailability.IsEnabled(submenu, Editing, new WindowLayout(), FileStatus.Default with { IsReadOnly = true }));
+        Assert.True(CommandAvailability.IsEnabled(submenu, Editing, new WindowLayout()));
     }
 }

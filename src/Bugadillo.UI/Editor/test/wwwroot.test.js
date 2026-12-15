@@ -45,6 +45,16 @@ describe("focusFirst", () => {
         focusFirst(root, ".missing");
         expect(document.activeElement).toBe(root.querySelector(".b"));
     });
+
+    it("tries selectors in the order given, not in page order", () => {
+        const root = document.createElement("div");
+        root.innerHTML = `<button class="other">Other</button><button class="default">Default</button>`;
+        document.body.append(root);
+
+        focusFirst(root, "input", ".default", "button");
+
+        expect(document.activeElement).toBe(root.querySelector(".default"));
+    });
 });
 
 describe("keepOnOneLine", () => {
@@ -92,6 +102,17 @@ describe("registerApplicationShortcuts", () => {
         registration.dispose();
     });
 
+    it("reports releasing Ctrl, which settles Ctrl + Tab on a tab, until disposed", () => {
+        const dotnet = fakeDotnet();
+        const registration = registerApplicationShortcuts(dotnet, bindings);
+
+        document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+        document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }));
+        registration.dispose();
+        document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }));
+
+        expect(dotnet.invokeMethodAsync.mock.calls).toEqual([["ControlReleased"]]);
+    });
     it("ignores Shift for symbols, whose character already reflects it", () => {
         const dotnet = fakeDotnet();
         const registration = registerApplicationShortcuts(dotnet, bindings);

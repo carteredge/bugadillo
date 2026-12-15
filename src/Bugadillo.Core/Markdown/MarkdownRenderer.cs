@@ -1,3 +1,4 @@
+using Bugadillo.Core.Files;
 using Ganss.Xss;
 using Markdig;
 using Markdig.Extensions.AutoIdentifiers;
@@ -11,7 +12,6 @@ public sealed class MarkdownRenderer
         .UseYamlFrontMatter()
         .UsePipeTables()
         .UseAutoIdentifiers(AutoIdentifierOptions.GitHub)
-        .UseAutoLinks()
         .UseEmphasisExtras(
             EmphasisExtraOptions.Strikethrough
             | EmphasisExtraOptions.Subscript
@@ -22,24 +22,32 @@ public sealed class MarkdownRenderer
         .Use<PageBreakExtension>()
         .Build();
 
-    private readonly HtmlSanitizer sanitizer = CreateSanitizer();
-
-    public string RenderHtml(string markdown)
+    // Relative links and images are relative to the note's folder; without a path (an untitled note) they stay as
+    // written. Links aren't followed by the page: the preview passes clicks to LinkFollower.
+    public string RenderHtml(string markdown, string? notePath = null)
     {
         var expanded = LiteralRegions.ExpandMarkdownInHtml(markdown);
         var prepared = ReusedFootnoteLabels.Prepare(expanded.Text);
         var document = Markdig.Markdown.Parse(prepared.Text, pipeline);
         prepared.LinkExtraDefinitions(document);
-        return sanitizer.Sanitize(document.ToHtml(pipeline));
+        return CreateSanitizer(notePath).Sanitize(document.ToHtml(pipeline));
     }
 
-    private static HtmlSanitizer CreateSanitizer()
+    private static HtmlSanitizer CreateSanitizer(string? notePath)
     {
         var sanitizer = new HtmlSanitizer();
         sanitizer.AllowedTags.Add("style");
         sanitizer.AllowedAttributes.Add("class");
         sanitizer.AllowedAttributes.Add("id");
         sanitizer.AllowedSchemes.Add("mailto");
+        sanitizer.AllowedSchemes.Add("file");
+        sanitizer.FilterUrl += (_, url) =>
+        {
+            if (url.Tag.NodeName == "IMG" && url.SanitizedUrl is not null && LocalImages.AddressFor(notePath, url.OriginalUrl) is { } address)
+            {
+                url.SanitizedUrl = address;
+            }
+        };
         return sanitizer;
     }
 }

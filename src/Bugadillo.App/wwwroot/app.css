@@ -23,6 +23,7 @@
     --editor-text: var(--text);
     --editor-background: var(--background);
     --editor-caret: #1f1f1f;
+    --misspelling-underline: #d13438;
     --editor-font: var(--code-font);
 }
 

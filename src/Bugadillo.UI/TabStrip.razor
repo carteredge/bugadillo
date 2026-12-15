@@ -1,0 +1,116 @@
+@implements IAsyncDisposable
+@inject Workspace Workspace
+@inject EditorSettings Settings
+@inject IJSRuntime JS
+
+<div class="tab-strip" role="tablist" aria-label="Open tabs" @ref="strip">
+    @foreach (var tab in Workspace.Group.Tabs)
+    {
+        var isActive = tab == Workspace.ActiveTab;
+        <div @key="tab.Id" id="tab-@tab.Id" class="@TabClass(tab, isActive)" role="tab" data-tab-id="@tab.Id"
+             aria-selected="@(isActive ? "true" : "false")" aria-controls="panel-@tab.Id"
+             title="@(tab.Document?.NotePath ?? tab.Title)"
+             @onclick="() => Workspace.Activate(tab)" @oncontextmenu="args => OpenMenu(tab, args)" @oncontextmenu:preventDefault>
+            <span class="tab-title">@tab.Title</span>
+            @if (tab.IsPinned)
+            {
+                <button type="button" class="tab-button tab-pin" tabindex="-1" aria-label="Unpin" title="Unpin"
+                        @onclick="() => Workspace.SetPinned(tab, false)" @onclick:stopPropagation>
+                    <span class="tab-unsaved" aria-hidden="true"></span>
+                    <Icon Name="pin" Class="tab-icon" />
+                </button>
+            }
+            else
+            {
+                <button type="button" class="tab-button tab-close" tabindex="-1" aria-label="Close" title="Close"
+                        @onclick="() => Workspace.CloseAsync(tab)" @onclick:stopPropagation>
+                    <span class="tab-unsaved" aria-hidden="true"></span>
+                    <Icon Name="x" Class="tab-icon" />
+                </button>
+            }
+        </div>
+    }
+</div>
+<div class="tab-drop-indicator" aria-hidden="true" @ref="dropIndicator"></div>
+<ContextMenu @ref="contextMenu" OnCommand="OnCommand" />
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/tabs.js";
+
+    private ElementReference strip;
+    private ElementReference dropIndicator;
+    private ContextMenu? contextMenu;
+    private IJSObjectReference? module;
+    private IJSObjectReference? registration;
+    private DotNetObjectReference<TabStrip>? selfReference;
+    private Tab? shownActive;
+
+    // Commands from the tab menu, which name their tab.
+    [Parameter]
+    public EventCallback<CommandRequest> OnCommand { get; set; }
+
+    protected override void OnInitialized() => Workspace.Changed += OnWorkspaceChanged;
+
+    private void OnWorkspaceChanged() => InvokeAsync(StateHasChanged);
+
+    private static string TabClass(Tab tab, bool isActive) => string.Join(' ',
+        new[] { "tab", isActive ? "active" : null, tab.IsPinned ? "pinned" : null, tab.IsDirty ? "unsaved" : null }.OfType<string>());
+
+    private void OpenMenu(Tab tab, MouseEventArgs args)
+    {
+        var menu = ContextMenus.Tab(tab.Id, tab.IsPinned, tab.IsNote);
+        contextMenu?.Open(menu, args.ClientX, args.ClientY, fromKeyboard: false, item => !item.IsPlaceholder);
+    }
+
+    [JSInvokable]
+    public void NewTabAtEnd() => Workspace.NewTab(atEnd: true);
+
+    [JSInvokable]
+    public void MoveTab(string tabId, int index)
+    {
+        if (Workspace.Group.Tabs.FirstOrDefault(tab => tab.Id == tabId) is { } tab)
+        {
+            Workspace.Move(tab, index);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfReference = DotNetObjectReference.Create(this);
+            module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            registration = await module.InvokeAsync<IJSObjectReference>("registerTabStrip", strip, dropIndicator, selfReference, Settings.DragThresholdPixels);
+        }
+
+        if (registration is not null && shownActive != Workspace.ActiveTab)
+        {
+            shownActive = Workspace.ActiveTab;
+            await registration.InvokeVoidAsync("scrollToActive");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Workspace.Changed -= OnWorkspaceChanged;
+        try
+        {
+            if (registration is not null)
+            {
+                await registration.InvokeVoidAsync("dispose");
+                await registration.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

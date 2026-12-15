@@ -26,6 +26,21 @@ public sealed class DialogServiceTests
     }
 
     [Fact]
+    public async Task AnAnswerGivenAsTheDialogOpens_StillReachesTheCaller()
+    {
+        var dialogs = new DialogService();
+        dialogs.Changed += () =>
+        {
+            if (dialogs.Current is not null)
+            {
+                dialogs.Complete("no");
+            }
+        };
+
+        Assert.Equal("no", (await dialogs.ShowAsync(Question))!.Choice);
+    }
+
+    [Fact]
     public async Task Cancel_AnswersNull()
     {
         var dialogs = new DialogService();

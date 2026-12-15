@@ -1,5 +1,7 @@
 using Bugadillo.Core.Keyboard;
+using Bugadillo.Core.Markdown;
 using Bugadillo.Core.Menus;
+using Bugadillo.Core.Spelling;
 
 namespace Bugadillo.Core.Tests.Menus;
 
@@ -32,6 +34,34 @@ public sealed class MenuDefinitionsTests
             ContextMenus.Editor(isInList: false).Items.Select(item => item.Label));
 
     [Fact]
+    public void EditorContextMenu_OnAMisspelling_StartsWithSuggestionsAndSpellingActions()
+    {
+        var misspelling = new Misspelling(new TextRange(0, 3), "teh", ["the", "R&D"]);
+
+        var menu = ContextMenus.Editor(isInList: false, misspelling, canAddToProject: true).Items;
+
+        Assert.Equal(["the", "R&D", "", "Add to Dictionary", "Add to Project Dictionary", "Ignore All", "", "Undo"], menu.Take(8).Select(item => item.Label));
+        Assert.Equal((Commands.ReplaceMisspelling, "R&D"), (menu[1].Command, menu[1].Argument));
+        Assert.Null(menu[0].AccessKey);
+        Assert.Equal(
+            [Commands.AddToDictionary, Commands.AddToProjectDictionary, Commands.IgnoreAllMisspellings],
+            menu.Skip(3).Take(3).Select(item => item.Command));
+        var spellingKeys = menu.Skip(3).Take(3).Select(item => item.AccessKey);
+        var editKeys = menu.Skip(7).Where(item => item.Kind != MenuItemKind.Separator).Select(item => item.AccessKey);
+        Assert.Empty(spellingKeys.Intersect(editKeys));
+    }
+
+    [Fact]
+    public void EditorContextMenu_ForAWordWithoutSuggestions_OrAnUntitledNote()
+    {
+        var menu = ContextMenus.Editor(isInList: true, new Misspelling(new TextRange(0, 5), "qzxjw", []), canAddToProject: false).Items;
+
+        Assert.True(menu[0].IsPlaceholder);
+        Assert.Equal("No Suggestions", menu[0].Label);
+        Assert.DoesNotContain(menu, item => item.Command == Commands.AddToProjectDictionary);
+    }
+
+    [Fact]
     public void EditorContextMenus_HaveUniqueAccessKeysAndKnownCommands()
     {
         var known = typeof(Commands).GetFields().Select(field => (string)field.GetValue(null)!).ToHashSet();
@@ -50,19 +80,85 @@ public sealed class MenuDefinitionsTests
 
     [Fact]
     public void EveryItemHasAnAccessKey() =>
-        Assert.All(AllMenus(MenuBar.Menus).SelectMany(menu => menu.Items).Concat(MenuBar.Menus).Where(item => item.Kind != MenuItemKind.Separator),
+        Assert.All(AllMenus(MenuBar.Menus).SelectMany(menu => menu.Items).Concat(MenuBar.Menus).Where(item => item.Kind is not (MenuItemKind.Separator or MenuItemKind.Message)),
             item => Assert.NotNull(item.AccessKey));
 
     [Fact]
-    public void AccessKeys_AreUniqueWithinEachMenu()
+    public void AccessKeys_AreUniqueWithinEachMenu_ExceptTheApprovedSharedOnes()
     {
+        // The File menu ran out of letters in task 10; the engineer approved these items sharing a key.
+        string[] approvedShared = ["Save", "Project Settings", "Open Recent Project", "Export Project"];
+
         Assert.Equal(MenuBar.Menus.Count, MenuBar.Menus.Select(menu => menu.AccessKey).Distinct().Count());
         foreach (var menu in AllMenus(MenuBar.Menus))
         {
-            var keys = menu.Items.Where(item => item.Kind != MenuItemKind.Separator).Select(item => item.AccessKey).ToList();
+            var keys = menu.Items
+                .Where(item => item.Kind != MenuItemKind.Separator && !approvedShared.Contains(item.Label))
+                .Select(item => item.AccessKey)
+                .ToList();
             Assert.True(keys.Count == keys.Distinct().Count(), $"The {menu.Label} menu reuses an access key.");
         }
     }
+
+    [Fact]
+    public void FileMenu_SharedAccessKeys_AreTheApprovedPairs()
+    {
+        var file = MenuBar.Menus[0].Items;
+        char? KeyOf(string label) => file.Single(item => item.Label == label).AccessKey;
+
+        Assert.Equal('S', KeyOf("Save"));
+        Assert.Equal('S', KeyOf("Project Settings"));
+        Assert.Equal('J', KeyOf("Open Recent Project"));
+        Assert.Equal('J', KeyOf("Export Project"));
+    }
+
+    [Fact]
+    public void RecentFiles_AreNumberedWithAccessKeysUpToNine_AndCarryTheirPath()
+    {
+        var paths = Enumerable.Range(1, 10).Select(number => $@"C:\R&D\note{number}.md").ToList();
+
+        var recent = MenuBar.Create(paths)[0].Items.Single(item => item.Label == "Open Recent File").Items;
+
+        Assert.Equal(@"1 C:\R&D\note1.md", recent[0].Label);
+        Assert.Equal('1', recent[0].AccessKey);
+        Assert.Equal(paths[0], recent[0].Argument);
+        Assert.Equal(Commands.OpenRecentFile, recent[0].Command);
+        Assert.Null(recent[9].AccessKey);
+        Assert.Equal(@"10 C:\R&D\note10.md", recent[9].Label);
+        Assert.Equal(MenuItemKind.Separator, recent[10].Kind);
+        Assert.Equal(("Clear Recent Files", Commands.ClearRecentFiles), (recent[11].Label, recent[11].Command));
+        Assert.Equal(12, recent.Count);
+    }
+
+    [Fact]
+    public void NoRecentFiles_SaysSo_RatherThanBeingAPlaceholder()
+    {
+        var recent = MenuBar.Create([])[0].Items.Single(item => item.Label == "Open Recent File");
+
+        var message = Assert.Single(recent.Items);
+        Assert.Equal((MenuItemKind.Message, "No recent files"), (message.Kind, message.Label));
+        Assert.False(message.IsPlaceholder);
+        Assert.False(recent.IsPlaceholder);
+    }
+
+    [Theory]
+    [InlineData("&Save", "Save", 0)]
+    [InlineData("R&&D &Notes", "R&D Notes", 4)]
+    [InlineData("A&&B", "A&B", -1)]
+    [InlineData("Trailing&", "Trailing", 8)]
+    [InlineData("&One &Two", "One Two", 0)]
+    public void Labels_ReadAccessKeys_AndDoubledAmpersands(string text, string label, int accessKeyIndex)
+    {
+        var item = MenuItem.Action(text);
+
+        Assert.Equal(label, item.Label);
+        Assert.Equal(accessKeyIndex, item.AccessKeyIndex);
+        Assert.Equal(accessKeyIndex >= 0 && accessKeyIndex < label.Length ? char.ToUpperInvariant(label[accessKeyIndex]) : null, item.AccessKey);
+    }
+
+    [Fact]
+    public void Literal_KeepsAmpersandsAsWritten() =>
+        Assert.Equal("R&D", MenuItem.Action(MenuItem.Literal("R&D")).Label);
 
     [Fact]
     public void Commands_UsedByMenusAndButtonsExist()

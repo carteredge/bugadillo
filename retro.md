@@ -2,6 +2,290 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Task 12, stage 1: tabs in one window
+
+Accepted by the engineer, who checked off task 12 after stage 1. Stages 2 (split groups) and 3 (multiple windows) became their own tasks in tasks.md.
+
+**Done:**
+- **The engineer chose:**
+  - The full scope (tabs, split groups, multiple windows) in three reviewed stages.
+  - A new-tab page.
+  - Shared documents for duplicates, splits, and windows.
+  - Undo per tab.
+  - Scrolling tabs.
+  - The most recently used tab after a close.
+  - Project Settings in its own tab.
+  - Links opening new tabs.
+  - Ctrl + Tab in recent order and Ctrl + Page Up/Down in strip order.
+  - Drag to reorder and between groups (between windows is future work).
+  - One unsaved-changes list when closing several notes.
+  - Session restore left for App Settings.
+  - Installing `@codemirror/collab` 6.1.1.
+- **Built:**
+  - The one-note-per-window `NoteFiles` became a per-note `NoteDocument` (`Bugadillo.Core/Documents`), with a per-window `Workspace` and the tab model (`Bugadillo.Core/Tabs`), and the app-wide `OpenNotes`.
+  - A note's text now lives in C# (`SharedText`), and every editor on it syncs through collab (`sync.js`), which replaced `savedText.js`.
+  - UI: `TabStrip` with `tabs.js`, `NewTabPage`, `DocumentPane` per tab, and the tab menu.
+  - Tab shortcuts and the Ctrl release in `shortcuts.js`.
+  - The `saving.saveOnTabSwitch` setting, already in design.md's saving table, now exists.
+  - Dialogs can show a list.
+  - The old `NoteFiles`, `INoteEditor`, `savedText.js`, and their tests were moved to the scratchpad, not deleted. Their tests were rewritten as `NoteDocumentTests`, `WorkspaceTests`, and `SharedTextTests`.
+- **Tests:** 885 Core (99% of lines), 154 component (95.8% of the UI assembly's lines), and 272 JavaScript (100% of lines and functions, 99.3% of branches), all passing.
+
+**Went wrong:**
+- The tab strip didn't redraw when tabs changed. Every test rendered it after the tabs existed, so only the app showed it. It now listens for changes, and a test opens a tab after the strip is drawn.
+- Inactive tabs' panes weren't hidden: the `hidden` class had no style for panes. Caught in the app.
+- `sync.js` first pushed again right after an accepted push, before pulling to confirm it, which C# would only refuse. It now pulls first. The two-tab tests caught it.
+- I removed the tab strip's arrow-key handling before finishing it. It would have fought with the active tab taking focus, and it wasn't asked for.
+- The in-app check was incomplete at first: after the two fixes above, the computer was on the lock screen. The review below finished the strip and drag checks.
+
+**To change:**
+- A component test should change state after rendering, not only render a ready-made state, so missing change notifications show up.
+
+**Engineer's review of stage 1:**
+- **The ✕ sat low and was clipped.** The rule placing the ● and the icon in one grid cell was scoped CSS (`.tab-button > *`), so it never matched the icon's span, which carries the `Icon` component's scope. The icon fell into a second row. It now uses `::deep`, and the ● is drawn as a circle so the font can't shift it.
+- **Dragging needed feedback.** A copy of the tab now follows the pointer, the tab fades, and a line marks where it will land, following the pinned rule. A cancelled pointer drops nothing.
+- **The new-tab page** is now centered and scrolls when the window is too small. Long folders are cut at the start, so the end shows (right-to-left with a `bdi` keeping the path's order). File names no longer wrap.
+- Checked in the app: the ✕ and ● are level with the title, a drag shows the copy and line and lands there, and a small window scrolls the page.
+- Tests: 278 JavaScript (100% of lines) and 154 component, all passing.
+
+- **Recent files can be removed** (asked after the first review): a ✕ per file on the new-tab page and Clear Recent Files there and at the end of File > Open Recent File, both changing the one list. Checked in the app with a scratch note: the ✕ shows on hover, and the removed file left both lists. Tests: 887 Core and 155 component, all passing.
+
+- **Two File menu fixes** (asked after the second review): an empty Open Recent File was a placeholder with "Not available yet", and Auto Save was disabled when the project set it, my choice in task 10, not the engineer's. Now the empty submenu opens to "No recent files", and Auto Save changes the project's value in that case, through `ProjectSettingsEditor.SetInProjectAsync`. At first it followed the page's rule of removing a value equal to the program setting; the engineer chose to keep the value in the project once it's set there. A component test, `OpenFileAndRecentFiles_OpenInThePagesPlace`, failed once in this run: it checked for the opened tab right after clicking a recent file, without waiting for the file to be read. It now waits, as the Open File check beside it already did. It didn't fail again in 18 more runs. Tests: 888 Core and 155 component, all passing. Not checked in the app, since it would have cleared the engineer's recent files or changed their project file; the component and Core tests cover both.
+
+- **Double-clicking the empty tab strip** (asked after the third review) opens a new-tab page at the end, as the engineer chose, through `tabs.js` and `Workspace.NewTab(atEnd: true)`. Checked in the app: it added a tab at the end even with the first tab active, and double-clicking a tab added nothing. Tests: 279 JavaScript, 156 component, and 888 Core, all passing.
+
+**To change (from the review):**
+- When I disable something to avoid a confusing result, that's an open behavior: ask rather than decide.
+- Scoped CSS only reaches a child component's elements through `::deep`. Check child-component styling in the app, not only in tests.
+
+## Task 11: Add spellcheck
+
+**Done:**
+- **The engineer chose:**
+  - Install WeCantSpell.Hunspell 6.0.3 and bundle the official en_US dictionary (SCOWL 2026.02.25).
+  - Both a program-wide and a project word list.
+  - Skip words with digits by default; the other skip rules are settings, off by default.
+  - A project setting with program defaults, plus View > Spellcheck writing the note's own value into its front matter.
+  - A notice with a remove link when a project or program change doesn't apply to a note that has its own value.
+  - Ignore All for the session only.
+  - Edit the word lists by hand for now.
+  - Collect project data files in `.bdproj/`, leaving `project.bdproj` in the root.
+- **Built:**
+  - Core `Spelling/`: `SpellChecker`, `SpellingScanner`, `WordListFile`, `NoteSpellcheckSetting`, `SpellingLanguages`, and `SpellingOptions`.
+  - Seven `spellcheck.*` settings.
+  - `NoteFiles.SpellcheckSettingChanged`.
+  - The spelling items in the editor's right-click menu.
+  - `spellcheck.js` (the underlines).
+  - The notice in `DocumentPane`.
+  - A `Spelling` section in the environment file.
+  - `ContextMenu` now passes the chosen item's argument with its command.
+- **Checked in the app:**
+  - Underlines on "sentense", "speling", "teh", and "linc", but not on inline code or the link target.
+  - Right-click suggestions; choosing "the" replaced "teh".
+- **After review:** a suggestion now puts the cursor after the new word, at the engineer's choice. Before, it followed CodeMirror's default: a cursor inside the replaced word moved to its start. My first report wrongly said the cursor stayed where you right-clicked; a quick test showed what actually happened.
+  - Add to Project Dictionary created `.bdproj/dictionary.txt`.
+  - View > Spellcheck added `spellcheck: false` front matter and cleared the underlines.
+  - Turning the project setting off showed the notice, and its link removed the front matter.
+- **Leading apostrophes (after review):** `'Tis` was flagged as `Tis`, so only `tis` could be added. A word after an apostrophe is now correct with or without it, and adding one asks which form to save. In the app, `'twas` and `'quoted'` passed and only `Tis` was underlined. The dialog wasn't checked in the app: the pointer moved during my scripted right-click, which suggested the engineer was using the computer, so I stopped sending input. Unit tests cover the dialog's choices. The engineer found the first dialog's message wordy and repetitive; it's now just the title and the two forms as links, with the ✕ to cancel, like the Sort dialog.
+- **Flaky test fixed:** a Project Settings page test failed once in six runs. It read the project file while the last write was still in progress; the app already runs saves one at a time. Both of its file checks now wait for the write.
+- **Tests:** 858 Core (99.5% of lines), 142 component (98.6% of the UI assembly's lines), and 266 JavaScript (100% of lines and functions, 99.4% of branches), all passing.
+
+**Went wrong:**
+- A NuGet audit advisory published two days before blocked the UI, App, and test builds partway through: GHSA-rqwp-67g9-2w53 (CVE-2026-136568) against `Microsoft.Extensions.Validation` 10.0.0–10.0.15. Warnings are errors here, so it was a build error. At the engineer's choice, `Microsoft.AspNetCore.Components.Web` went from 10.0.5 to 10.0.16, which brings the fixed version.
+- I gave the Spellcheck setting a description that wasn't agreed on, and removed it before building further.
+- Two assumptions about Markdig were wrong:
+  - Its front matter block is a kind of code block, so the front matter skip never ran.
+  - For `[text][]`, its "label" span is the link text itself, which would have hidden real words.
+  - A probe program showed the real spans, and tests cover both.
+- In the app, the notice also appeared when the note's own value matched the project's new value, so nothing would have changed anyway. I asked rather than decided; the engineer chose to show it only when the values differ, and it now does.
+- The app doesn't open a file given on the command line, so in-app tests open notes through File > Open.
+
+**To change:**
+- Check what a parser actually records (spans, node types) with a small probe before relying on it.
+- Run a full solution build early in a task, so outside changes such as new advisories show up before the work depends on them.
+- Before scripting input, check whether the engineer is active (for example, their own instance running), and stop at the first sign of interference.
+
+## Task 10 follow-up: web addresses dropped from a browser
+
+**Done:**
+- **What the engineer reported:** dragging an address from Firefox or Edge inserted a link to a file in `AppData/Local/Temp`.
+- **Cause:** browsers attach a temporary file to link and image drags, and the editor took any drag with files as a file drop.
+- **The engineer chose:**
+  - `[title](address)` for links.
+  - `![alt](address)` for images, pointing at the web address.
+- **Built:**
+  - `fileDrop.js` checks the drag's address first.
+  - `DroppedFileLinks.ForWebAddress` builds the Markdown.
+  - `NoteLinks.IsWebAddress` shares the list of web schemes with link following.
+- **Checked in the app, with Edge:**
+  - A link in a page inserts `[Example link text](https://example.com/docs/Bug_%28insect%29)`.
+  - An image inserts `![A photo](http://localhost:8765/photo.png)`.
+  - The address bar icon inserts `[Drag test page](http://localhost:8765/page.html)`.
+- **Tests:** 797 Core, 128 component, and 260 JavaScript (100% of lines and functions, 99.4% of branches), all passing.
+
+**Went wrong:**
+- I assumed every browser drag carries a `.url` shortcut whose name is the title. A temporary diagnostic in the scratch build showed otherwise:
+  - Edge attaches no file to an in-page link drag.
+  - For an address bar drag, Edge names the file `<title>.download`.
+  - The link text is only in `text/html`.
+  - The diagnostic was added to the scratch copy of the bundle only; the source never had it.
+- Firefox couldn't be tested. A fresh profile opens a first-run prompt that accepts Mozilla's terms, and I wasn't going to accept terms on the engineer's behalf.
+- The fresh Edge test profile signed itself in with the Windows account and showed a sync notice. I dismissed it in that window only. The profile is in the scratchpad.
+- Killing my test instance left crash-recovery data in the shared app data, which the next launch offered to restore. I discarded it from my own instance, and closed the last instance normally so nothing was left for the engineer's next launch.
+
+- **Bare addresses (engineer's correction):** in the previous follow-up I made bare addresses links in the editor so Ctrl + click could follow them. Nobody asked for that, and Markdown already has `<…>` for it.
+  - The editor's GFM `Autolink` extension is removed.
+  - At the engineer's choice, so is the preview's Markdig `UseAutoLinks`, which dated from the initial commit; `SortKeys` dropped it too.
+  - `mailto:` links and `<name@example.com>` still work, and are now tested in both views.
+
+**To change:**
+- Look at what the host actually receives before designing around it.
+- Don't widen what the app treats as a link, or any other syntax, beyond what was asked.
+- Close test instances through the app, not by killing the process, because recovery data is shared with the engineer's installation.
+
+## Task 10 follow-up: following links and local images
+
+**Done:**
+- **What the engineer reported:** clicking links did nothing, and local images showed as broken.
+- **What the app actually did:**
+  - In the preview, web links already opened in the browser, through MAUI's default handling.
+  - Relative links did nothing, because Blazor treated them as pages of the app.
+  - Local images resolved against the app's own address.
+  - In the editor, no link could be followed.
+- **The engineer chose:**
+  - Ctrl + click in the editor.
+  - Notes open in Bugadillo.
+  - Other files open in their default program, and programs and scripts ask first.
+  - Any local image path may be shown.
+- **Built:**
+  - Core: `NoteLinks`, `LinkFollower`, `LocalImages`, `HeadingAnchors`, `IShellLauncher`, and `LinkDialogs`.
+  - Host: the shell launcher and the local image server.
+  - UI: `linkFollow.js` (Ctrl + click and underline), `preview.js` (preview clicks), and heading jumps in both views.
+  - The editor's parser now finds bare addresses (GFM `Autolink`).
+- **Checked in the app:**
+  - A local image shows.
+  - In the preview: the heading link scrolls, a note link opens the note, the file link opened Notepad, and the program link asks first.
+  - In the editor: the Ctrl underline, and Ctrl + click on a note link and a heading link.
+- Added the "Reopen files on start" program setting and File > Exit closing every window to plan.md, under session restore.
+- **Tests:** 777 Core, 127 component, and 254 JavaScript (100% of lines and functions, 99.4% of branches), all passing.
+
+**Went wrong:**
+- I assumed "links do nothing" meant every link. Testing first showed web links in the preview already worked, which narrowed the problem.
+- My automated clicks caused trouble outside Bugadillo:
+  - Two clicks went to the wrong window, once into the engineer's open Notepad. A single click only moved Notepad's cursor and changed nothing.
+  - A command left a second test instance running, and I closed it.
+  - The fix: a helper that refuses to click unless my Bugadillo window is in front, and that checks a dialog belongs to my instance before typing into it.
+- Ctrl + click seemed to fail in the app several times, and I spent time on theories about focus. The cause was my script releasing Ctrl immediately after the mouse button. With realistic timing, every case worked. The temporary diagnostics are removed.
+- The engineer's debug session held the build output, so I built the app into the scratchpad instead of stopping their session.
+
+**To change:**
+- Reproduce a reported bug before deciding what's broken.
+- Verify which window is in front before sending any click or keystroke, and never script input without that check.
+- Give scripted key and mouse input realistic timing before treating a failure as an app bug.
+
+## Task 10 follow-up: file drops and settings defaults
+
+**Done:**
+- **File drops:** the engineer found that files couldn't be dragged into the app at all; the cursor showed it was blocked.
+  - Cause: MAUI creates its Windows WebView2 control with `AllowDrop` off (fixed in MAUI 10.0.120, [dotnet/maui#37904](https://github.com/dotnet/maui/pull/37904)). `MainPage` now turns it on.
+  - The editor also now accepts the drag while it hovers by checking the drag's types, because the browser keeps the file list empty until the drop.
+  - Checked in the app: a file dragged from Explorer inserted `[dropped.txt](dropped.txt)` at the drop point.
+- **Project Settings defaults:** replaced the Reset buttons, which moved the inputs.
+  - Dropdowns: a "Default (…)" option.
+  - Checkboxes and number boxes: muted "Default: …" text.
+  - Empty number boxes show the default as a placeholder.
+  - Restore All Defaults at the bottom of the page, asking first.
+  - The engineer chose how numbers work, that a checkbox set to its default is removed from the project, and the confirmation.
+  - Checked in the app: the page, Restore All Defaults' dialog, and the project file after restoring.
+- Added program-wide defaults for project settings to plan.md, as the engineer asked.
+- Tests: 738 Core, 120 component, and 240 JavaScript (100%), all passing.
+
+**Went wrong:**
+- Task 10 shipped file drops tested only by unit tests and listed them as needing a manual check. They never worked in the app.
+- My first in-app test used a drag source I wrote with WinForms. Its drops reached `dragover` but never `drop`, which looked like a second bug in WebView2. Only a drag from Explorer showed the app was working. Temporary diagnostics found this; they're removed.
+- The first build put the "Default: …" text right against the description ("used.Default: 6"). Razor drops the whitespace between an expression and the next element. Caught in the screenshot.
+
+**To change:**
+- When a feature depends on the host (drops, native dialogs, windows), find a way to drive it in the real app before calling it done, rather than leaving it as a manual check.
+- Test drag and drop with Explorer, not with a drag source I wrote myself.
+
+## Task 10 follow-up: title heading level
+
+**Done:**
+- In review, the engineer noticed that "Title from first H1" wasn't what they wanted. A note's title is now its first heading of any level, in document order.
+- Added the `notes.lowestTitleHeadingLevel` setting (1 to 6, default 6) in a new Notes section, first on the Project Settings page.
+- Headings below that level are skipped. If no heading qualifies, the title is the file name.
+- The title is worked out again whenever settings change. That covers a project file that loads after its note opens.
+- Tests: 720 Core, 115 component, all passing.
+
+**Went wrong:**
+- The title option I offered during task 10 said "first H1", copied from design.md, without asking whether other heading levels should count.
+
+- Removed the line under each setting on the Project Settings page that said where its value came from ("Default", "From the app settings", "Set by this project"). The engineer found it unnecessary. The Reset button still shows which settings the project sets.
+- At the engineer's request, I relabeled the Project Settings and removed descriptions that only repeated the label. The Auto Save settings now say "Auto save" in their label, "Recovery copies" is now "Save recovery back-ups", and the footnote setting is "Partial footnote deletion action". Descriptions remain only for the title heading level, the footnote action, and the table cell separator.
+- Pinned the Project Settings close button (×) to the upper-right corner, so it stays in place when the page scrolls. Checked in the app at a short window height.
+- In that check, the "no project file yet" sentence broke in the middle of words ("c/hanged"), caused by `word-break: break-all`, which I had used so long paths would wrap. I replaced it with `overflow-wrap: anywhere`, which wraps at spaces where it can.
+- Table cell separator options are now Single Space (`space`, as before), Spaces (Aligned) (`aligned`, new), and Tab. The engineer chose how aligned columns work: two spaces between columns, columns follow the alignment markers, and wide characters count as two columns. Added `DisplayWidth` to measure text width.
+- Tests: 734 Core, 115 component, all passing.
+- At a short window height, the File menu was cut off at the window's bottom, so its last items couldn't be reached. Menus are HTML in the web view and can't extend past the window. The engineer chose VS Code's approach over native menus: menus fit the window and scroll, with a scroll bar only when needed. Menus are now fixed-position and placed by `keepMenusInView`. A menu bar menu stays below the bar, and context menus open above the pointer when only that fits.
+- Bugs found in the app while building it:
+  - A tall menu first moved up over the menu bar.
+  - Chromium sends `mouseenter` when a menu scrolls under a still pointer, which took the highlight from the keyboard. Hover now follows `mousemove`.
+  - Measuring a menu by briefly lifting its height cap clamped its scroll position, so End stopped one item short of Exit.
+  
+  All three are fixed and checked in the app: End reaching Exit, the wheel, a submenu from a scrolled menu, and no scroll bar in a tall window.
+- Added restoring windows to their virtual desktops to plan.md, with session restore, for the tabs and New Window work.
+- Tests: 116 component and 240 JavaScript (100%), all passing.
+
+**To change:**
+- When an option repeats an existing design rule, still ask whether the rule itself fits.
+- Test UI at small window sizes, not just the default size. The menu problem only showed up in a short window.
+- Write a setting description only when the label alone leaves the user guessing.
+- Don't add explanatory text to the UI beyond what was agreed. I added the source line without asking.
+
+- Templated notes follow the same rule: the first property used in a heading at or above the level (the engineer's answer).
+
+## Task 10: Add file handling (create/open/save functionality)
+
+**Done:**
+- Before any code, I asked the engineer about every behavior the plan left open, in several rounds:
+  - scope, the project file, Open Recent, recovery, dropped files, outside changes, line endings;
+  - encoding, title format, shortcuts, access keys, and the settings page's behavior.
+
+  The answers are in design.md ("Opening and saving", "Project Settings"), file-structure.md, and plan.md ("File handling until projects exist"). Mid-task, I removed one sentence I had written into design.md without asking (what happens when the open file is deleted) and asked instead.
+- New Note, Open File, Open Recent File, Save, Save As, Save All, Auto Save, and Project Settings, with:
+  - the unsaved-changes question on new, open, close, and Exit;
+  - recovery copies, and the offer to restore after a crash;
+  - watching the open file for outside changes;
+  - line-ending questions, including mixed files;
+  - read-only opening of files that aren't UTF-8;
+  - links for dropped files;
+  - remembered zoom, Word Wrap, and Status Bar.
+- Installed YamlDotNet 18.1.1 (approved).
+- Tests: 710 Core (99.4% line, 97.0% branch overall), 115 component (Bugadillo.UI 98.4% line, 96.3% branch), and 235 JavaScript (100%). Checked in the app with screenshots:
+  - Save As with the suggested name and filters, and the saved file's bytes;
+  - silent reload, and the question when there are unsaved changes;
+  - the close question, and a crash followed by restore;
+  - the File menu, the settings page creating `project.bdproj`, and Auto Save after a pause;
+  - the CRLF question and the kept endings;
+  - zoom and Word Wrap surviving a restart.
+
+**Went wrong:**
+- A PowerShell rename script hit an error partway through and carried on, deleting `WindowsFilePicker.cs` before its replacement was written. It was my own new file from this task, and I recreated it from its contents in this session. Since then, multi-step file scripts run with `$ErrorActionPreference = 'Stop'` and check before deleting.
+- Startup deadlocked on the second launch: blocking on `UserData.LoadAsync` on the UI thread. The first launch passed only because the files didn't exist yet, so nothing awaited. Found in the app, not by tests.
+- Bugs found by tests rather than in review:
+  - YamlDotNet writes CRLF on Windows whatever the writer asks for;
+  - the File menu didn't pick up a new recent file until something else re-rendered.
+- The outside-change dialog focused Reload instead of the default Keep My Version, because the focus selector picked whichever button came first on the page. With Enter now going to the focused button, that could have discarded edits. Fixed, with a test.
+- Two of my own test expectations were wrong (link text encoding, a trailing `&`), and one test couldn't reach the state it claimed to test, so I removed it.
+
+**To change:**
+- Launch the app twice when a change touches startup or saved state: first-run and later-run paths differ.
+- Check dialog focus whenever a dialog's default isn't its first button.
+- Multi-step file scripts stop on the first error.
+
+Not done: dropping files onto the editor wasn't tried in the app, since a file drag can't be scripted with the tools used here. The link logic and both sides of the bridge are unit tested, but the WebView2 message path is only exercised in the app.
+
 ## Task 9 follow-ups (from the engineer's manual testing)
 
 **Done:**

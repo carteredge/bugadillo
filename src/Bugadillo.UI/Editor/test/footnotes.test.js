@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
@@ -198,6 +198,14 @@ describe("clean-up after footnote changes", () => {
         expect(cleanUps()).toEqual([["CleanUpFootnotes", "xA B\n\n[^1]: a", "A[^1] B\n\n[^1]: a"]]);
     });
 
+    it("leaves another tab's edits to that tab", () => {
+        const { view, cleanUps } = setUp("A[^1] B\n\n[^1]: a");
+
+        view.dispatch({ changes: { from: 1, to: 5 }, annotations: Transaction.remote.of(true) });
+        vi.advanceTimersByTime(cleanupDelay);
+
+        expect(cleanUps()).toHaveLength(0);
+    });
     it("treats commenting a footnote out like removing it", () => {
         const { view, cleanUps } = setUp("A[^1] B\n\n[^1]: a");
 

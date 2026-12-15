@@ -20,6 +20,7 @@ public enum FootnoteClearing
 public enum TableCellSeparator
 {
     Space,
+    AlignedSpaces,
     Tab,
 }
 
@@ -52,6 +53,8 @@ public static partial class ClearFormatting
 
     [GeneratedRegex(@"<(?!!--)[^<>\n]*>")]
     private static partial Regex HtmlTagPattern();
+
+    private const string AlignedColumnGap = "  ";
 
     [GeneratedRegex(@"\s*\n\s*")]
     private static partial Regex LineBreakWithIndentPattern();
@@ -153,11 +156,37 @@ public static partial class ClearFormatting
 
         private void ConvertTable(Table table)
         {
-            var cellSeparator = separator == TableCellSeparator.Tab ? "\t" : " ";
-            var rows = table.OfType<TableRow>()
-                .Select(row => string.Join(cellSeparator, row.OfType<TableCell>().Select(cell => CellText(cell).Trim())));
+            var cells = table.OfType<TableRow>()
+                .Select(row => row.OfType<TableCell>().Select(cell => CellText(cell).Trim()).ToList())
+                .ToList();
+            var rows = separator == TableCellSeparator.AlignedSpaces
+                ? AlignedRows(cells, table.ColumnDefinitions)
+                : cells.Select(row => string.Join(separator == TableCellSeparator.Tab ? "\t" : " ", row));
             replacements.Add(new Replacement(table.Span.Start, table.Span.End + 1, string.Join("\n", rows), 0));
             skipped.Add(RangeOf(table));
+        }
+
+        // Each cell is padded to its column's widest cell, following the column's alignment marker.
+        private static IEnumerable<string> AlignedRows(List<List<string>> cells, List<TableColumnDefinition> columns)
+        {
+            var columnCount = cells.Max(row => row.Count);
+            var widths = Enumerable.Range(0, columnCount)
+                .Select(column => cells.Where(row => column < row.Count).Max(row => DisplayWidth.Of(row[column])))
+                .ToList();
+            return cells.Select(row => string.Join(AlignedColumnGap, row.Select((cell, column) =>
+                Pad(cell, widths[column], column < columns.Count ? columns[column].Alignment : null))).TrimEnd());
+        }
+
+        private static string Pad(string cell, int width, TableColumnAlign? alignment)
+        {
+            var padding = width - DisplayWidth.Of(cell);
+            var before = alignment switch
+            {
+                TableColumnAlign.Right => padding,
+                TableColumnAlign.Center => padding / 2,
+                _ => 0,
+            };
+            return new string(' ', before) + cell + new string(' ', padding - before);
         }
 
         private string CellText(TableCell cell) =>

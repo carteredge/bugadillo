@@ -74,7 +74,20 @@ public sealed class ShortcutsTests
 
         Assert.Equal(["+", "="], zoomIn.Select(binding => binding.Key));
         Assert.All(zoomIn, binding => Assert.True(binding.Control && !binding.Shift && !binding.Alt));
-        Assert.All(Shortcuts.ApplicationBindings(), binding => Assert.StartsWith("zoom", binding.Command));
+        Assert.Equal(
+            [
+                Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, Commands.Save, Commands.SaveAll, Commands.NewTab, Commands.CloseTab,
+                Commands.ReopenClosedTab, Commands.NextTab, Commands.PreviousTab, Commands.NextRecentTab, Commands.PreviousRecentTab,
+            ],
+            Shortcuts.ApplicationBindings().Select(binding => binding.Command).Distinct());
+    }
+
+    [Fact]
+    public void Save_IsCtrlS_AndSaveAll_IsCtrlShiftS()
+    {
+        Assert.Equal("Ctrl+S", Shortcuts.LabelFor(Commands.Save));
+        Assert.Equal("Ctrl+Shift+S", Shortcuts.LabelFor(Commands.SaveAll));
+        Assert.Contains(Shortcuts.ApplicationBindings(), binding => binding is { Command: Commands.SaveAll, Key: "s", Control: true, Shift: true });
     }
 
     [Fact]

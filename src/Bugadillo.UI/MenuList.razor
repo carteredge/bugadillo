@@ -25,8 +25,8 @@
                  aria-checked="@(item.Kind == MenuItemKind.Toggle ? (isChecked == true ? "true" : "false") : null)"
                  aria-haspopup="@(isSubmenu ? "menu" : null)"
                  aria-expanded="@(isSubmenu ? (submenuOpen ? "true" : "false") : null)"
-                 title="@(item.IsPlaceholder ? NotAvailableYet : null)"
-                 @onmouseenter="() => OnHover.InvokeAsync((Depth, itemIndex))"
+                 title="@(item.IsPlaceholder ? NotAvailableYet : Tooltip?.Invoke(item))"
+                 @onmousemove="() => HoverAsync(itemIndex)"
                  @onclick="() => OnChoose.InvokeAsync((Depth, itemIndex))">
                 <span class="menu-check">
                     @if (isChecked == true)
@@ -46,7 +46,7 @@
             @if (submenuOpen)
             {
                 <MenuList Items="item.Items" Depth="Depth + 1" PathPrefix="@path" Navigator="Navigator" IsEnabled="IsEnabled"
-                          CheckedState="CheckedState" ShowAccessKeys="ShowAccessKeys" OnHover="OnHover" OnChoose="OnChoose" />
+                          CheckedState="CheckedState" Tooltip="Tooltip" ShowAccessKeys="ShowAccessKeys" OnHover="OnHover" OnChoose="OnChoose" />
             }
         </li>
     }
@@ -89,6 +89,10 @@
     [Parameter, EditorRequired]
     public Func<MenuItem, bool?> CheckedState { get; set; } = null!;
 
+    // Why an item is disabled, shown as its tooltip; null for none.
+    [Parameter]
+    public Func<MenuItem, string?>? Tooltip { get; set; }
+
     [Parameter]
     public bool ShowAccessKeys { get; set; }
 
@@ -97,4 +101,9 @@
 
     [Parameter]
     public EventCallback<(int Depth, int Index)> OnChoose { get; set; }
+
+    // Hover follows pointer movement rather than mouseenter: when a menu scrolls under a still pointer, Chromium
+    // sends mouseenter for the item now under it, which would take the highlight from the keyboard.
+    private Task HoverAsync(int itemIndex) =>
+        Navigator.HighlightedAt(Depth) == itemIndex ? Task.CompletedTask : OnHover.InvokeAsync((Depth, itemIndex));
 }

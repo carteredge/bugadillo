@@ -10,9 +10,11 @@ Review concept.md, plan.md, and retro.md. Complete the task. Once code is create
 - [x] Add additional/atypical Markdown syntax.
 - [x] Add text editor keyboard shortcuts.
 - [x] Add toolbars.
-- [ ] Add file handling (create/open/save functionality).
-- [ ] Add spellcheck.
-- [ ] Add tabs.
+- [x] Add file handling (create/open/save functionality).
+- [x] Add spellcheck.
+- [x] Add tabs.
+- [ ] Add split tab groups and dragging tabs between them.
+- [ ] Add multiple windows: New Window, Move to New Window, one dialog listing unsaved notes, and Exit closing every window.
 - [ ] Create project explorer panel and add `open folder` functionality.
 - [ ] Add link hint text.
 - [ ] Add bread crumbs.

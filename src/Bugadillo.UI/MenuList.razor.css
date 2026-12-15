@@ -1,10 +1,11 @@
-/* Shared by the menu bar and context menus. A top-level menu opens below its anchor; keepMenusInView in
-   menus.js sets the shift variables when a menu would pass the window's edge. */
+/* Shared by the menu bar and context menus. keepMenusInView in menus.js places each menu and caps its height at
+   the window's; until it has, the menu is hidden so it doesn't flash at its unplaced position. */
 .menu-popup {
-    position: absolute;
-    top: 100%;
-    left: 0;
+    position: fixed;
     z-index: 100;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
     min-width: 14rem;
     margin: 0;
     padding: 0.25rem 0;
@@ -14,22 +15,11 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     box-shadow: 0 4px 12px var(--popup-shadow);
-    transform: translate(calc(-1 * var(--menu-shift-left, 0px)), calc(-1 * var(--menu-shift-up, 0px)));
     outline: none;
 }
 
-.menu-popup.submenu {
-    top: -0.3rem;
-    left: 100%;
-}
-
-.menu-popup.submenu.opens-left {
-    left: auto;
-    right: 100%;
-}
-
-.menu-entry {
-    position: relative;
+.menu-popup:not([data-placed]) {
+    visibility: hidden;
 }
 
 .menu-separator {

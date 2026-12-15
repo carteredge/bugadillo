@@ -34,7 +34,36 @@ public static class Commands
     public const string TogglePreview = "togglePreview";
     public const string ToggleWordWrap = "toggleWordWrap";
     public const string ToggleStatusBar = "toggleStatusBar";
+    public const string ToggleSpellcheck = "toggleSpellcheck";
+    public const string ReplaceMisspelling = "replaceMisspelling";
+    public const string AddToDictionary = "addToDictionary";
+    public const string AddToProjectDictionary = "addToProjectDictionary";
+    public const string IgnoreAllMisspellings = "ignoreAllMisspellings";
     public const string Exit = "exit";
+    public const string NewNote = "newNote";
+    public const string OpenFile = "openFile";
+    public const string OpenRecentFile = "openRecentFile";
+    public const string ClearRecentFiles = "clearRecentFiles";
+    public const string Save = "save";
+    public const string SaveAs = "saveAs";
+    public const string SaveAll = "saveAll";
+    public const string ToggleAutoSave = "toggleAutoSave";
+    public const string ProjectSettings = "projectSettings";
+    public const string NewTab = "newTab";
+    public const string CloseTab = "closeTab";
+    public const string ReopenClosedTab = "reopenClosedTab";
+    public const string NextTab = "nextTab";
+    public const string PreviousTab = "previousTab";
+    public const string NextRecentTab = "nextRecentTab";
+    public const string PreviousRecentTab = "previousRecentTab";
+    public const string CloseAllTabs = "closeAllTabs";
+    public const string CloseOtherTabs = "closeOtherTabs";
+    public const string CloseTabsToTheRight = "closeTabsToTheRight";
+    public const string CloseTabsToTheLeft = "closeTabsToTheLeft";
+    public const string CloseUnpinnedTabs = "closeUnpinnedTabs";
+    public const string PinTab = "pinTab";
+    public const string UnpinTab = "unpinTab";
+    public const string DuplicateTab = "duplicateTab";
 }
 
 public sealed record ShortcutBinding(string Command, IReadOnlyList<string> Keys, string Label);
@@ -64,6 +93,15 @@ public static class Shortcuts
         new(Commands.ZoomIn, ShortcutScope.Application, [KeyChord.Ctrl("+"), KeyChord.Ctrl("=")]),
         new(Commands.ZoomOut, ShortcutScope.Application, [KeyChord.Ctrl("-")]),
         new(Commands.ZoomReset, ShortcutScope.Application, [KeyChord.Ctrl("0")]),
+        new(Commands.Save, ShortcutScope.Application, [KeyChord.Ctrl("s")]),
+        new(Commands.SaveAll, ShortcutScope.Application, [KeyChord.CtrlShift("s")]),
+        new(Commands.NewTab, ShortcutScope.Application, [KeyChord.Ctrl("t"), KeyChord.Ctrl("n")]),
+        new(Commands.CloseTab, ShortcutScope.Application, [KeyChord.Ctrl("w"), KeyChord.Ctrl("F4")]),
+        new(Commands.ReopenClosedTab, ShortcutScope.Application, [KeyChord.CtrlShift("t")]),
+        new(Commands.NextTab, ShortcutScope.Application, [KeyChord.Ctrl("PageDown")]),
+        new(Commands.PreviousTab, ShortcutScope.Application, [KeyChord.Ctrl("PageUp")]),
+        new(Commands.NextRecentTab, ShortcutScope.Application, [KeyChord.Ctrl("Tab")]),
+        new(Commands.PreviousRecentTab, ShortcutScope.Application, [KeyChord.CtrlShift("Tab")]),
     ];
 
     public static string? LabelFor(string command) => All.FirstOrDefault(shortcut => shortcut.Command == command)?.Label;

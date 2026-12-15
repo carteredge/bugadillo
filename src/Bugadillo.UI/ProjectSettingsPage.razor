@@ -1,0 +1,184 @@
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+@inject DialogService Dialogs
+@inject OpenNotes Notes
+@inject ILogger<ProjectSettingsPage> Logger
+
+<section class="settings-page" tabindex="-1" aria-labelledby="settings-title" @ref="page" @onkeydown="KeyDown">
+    <button type="button" class="settings-close" aria-label="Close" title="Close" @onclick="OnClose">
+        <Icon Name="x" />
+    </button>
+    <div class="settings-body">
+        <header class="settings-header">
+            <h1 id="settings-title" class="settings-title">Project Settings</h1>
+            <p class="settings-location">@Location</p>
+        </header>
+        @foreach (var group in Note.Settings.All.GroupBy(setting => setting.Definition.Section))
+        {
+            <h2 class="settings-section">@group.Key</h2>
+            @foreach (var setting in group)
+            {
+                var key = setting.Definition.Key;
+                var inputId = "setting-" + key.Replace('.', '-');
+                <div class="setting" @key="(key, redraws)">
+                    <div class="setting-text">
+                        <label class="setting-label" for="@inputId">@setting.Definition.Label</label>
+                        @if (setting.Definition.Description is not null || setting.Definition.Kind != SettingKind.Choice)
+                        {
+                            <p class="setting-description">
+                                @if (setting.Definition.Description is { } description)
+                                {
+                                    @(description + " ")
+                                }
+                                @if (setting.Definition.Kind != SettingKind.Choice)
+                                {
+                                    <span class="setting-default">Default: @DefaultText(setting)</span>
+                                }
+                            </p>
+                        }
+                    </div>
+                    <div class="setting-control">
+                        @switch (setting.Definition.Kind)
+                        {
+                            case SettingKind.Toggle:
+                                <input id="@inputId" type="checkbox" checked="@IsOn(setting)"
+                                       @onchange="args => SetToggleAsync(key, args.Value)" />
+                                break;
+                            case SettingKind.Number:
+                                <input id="@inputId" type="number" min="@setting.Definition.Minimum" max="@setting.Definition.Maximum"
+                                       value="@ProjectValue(setting)" placeholder="@setting.InheritedValue"
+                                       @onchange="args => ChangeAsync(key, args.Value?.ToString())" />
+                                break;
+                            default:
+                                <select id="@inputId" value="@ProjectValue(setting)" @onchange="args => ChangeAsync(key, args.Value?.ToString())">
+                                    <option value="">Default (@DefaultText(setting))</option>
+                                    @foreach (var choice in setting.Definition.Choices!)
+                                    {
+                                        <option value="@choice.Value">@choice.Label</option>
+                                    }
+                                </select>
+                                break;
+                        }
+                    </div>
+                </div>
+            }
+        }
+        <footer class="settings-footer">
+            <button type="button" class="settings-restore" disabled="@(!Editor.HasProjectSettings)" @onclick="RestoreAllDefaultsAsync">
+                Restore All Defaults
+            </button>
+        </footer>
+    </div>
+</section>
+
+@code {
+    private ElementReference page;
+    private bool focusAfterRender = true;
+
+    // Counts changes that ended differently from what the user entered (one that didn't take, a value matching the
+    // default, a number written another way), so the controls are drawn again from the settings; otherwise a control
+    // keeps showing what was entered.
+    private int redraws;
+
+    private NoteDocument? watched;
+
+    // The note the page was opened from; its project's settings are shown.
+    [Parameter, EditorRequired]
+    public NoteDocument Note { get; set; } = null!;
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private ProjectSettingsEditor Editor { get; set; } = null!;
+
+    private string Location => Note.Project is { Exists: true } project
+        ? project.Path
+        : "There's no project file yet. One is created next to the note when a setting is changed.";
+
+    protected override void OnParametersSet()
+    {
+        if (watched == Note)
+        {
+            return;
+        }
+
+        if (watched is not null)
+        {
+            watched.Changed -= OnNoteChanged;
+        }
+
+        watched = Note;
+        Note.Changed += OnNoteChanged;
+        Editor = new ProjectSettingsEditor(Note, Dialogs, Notes, Logger);
+    }
+
+    private void OnNoteChanged() => InvokeAsync(StateHasChanged);
+
+    // A change that doesn't take (an invalid number, or a declined save) leaves the setting as it was.
+    private async Task SetToggleAsync(string key, object? value)
+    {
+        if (!await Editor.SetAsync(key, value is true ? bool.TrueString : bool.FalseString))
+        {
+            Redraw();
+        }
+    }
+
+    // An empty number box and the Default choice both mean the project no longer sets the value.
+    private async Task ChangeAsync(string key, string? value)
+    {
+        var entered = value?.Trim() ?? "";
+        var changed = entered.Length == 0 ? await Editor.ResetAsync(key) : await Editor.SetAsync(key, entered);
+        if (!changed || ProjectValue(Note.Settings[key]) != entered)
+        {
+            Redraw();
+        }
+    }
+
+    private Task RestoreAllDefaultsAsync() => Editor.RestoreAllDefaultsAsync();
+
+    private void Redraw()
+    {
+        redraws++;
+        StateHasChanged();
+    }
+
+    // Controls show only what the project sets; otherwise the Default choice or an empty box with the default as its
+    // placeholder.
+    private static string ProjectValue(ResolvedSetting setting) => setting.Source == SettingSource.Project ? setting.Value : "";
+
+    private static string DefaultText(ResolvedSetting setting) => setting.Definition.Kind switch
+    {
+        SettingKind.Toggle => IsOn(setting.InheritedValue) ? "On" : "Off",
+        SettingKind.Choice => setting.Definition.Choices!.First(choice => choice.Value == setting.InheritedValue).Label,
+        _ => setting.InheritedValue,
+    };
+
+    private static bool IsOn(ResolvedSetting setting) => IsOn(setting.Value);
+
+    private static bool IsOn(string value) => value == bool.TrueString.ToLowerInvariant();
+
+    private async Task KeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await OnClose.InvokeAsync();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusAfterRender)
+        {
+            focusAfterRender = false;
+            await page.FocusAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (watched is not null)
+        {
+            watched.Changed -= OnNoteChanged;
+        }
+    }
+}

@@ -17,6 +17,8 @@
 ```
 my-project/
 ├── project.bdproj            Project settings (YAML)
+├── .bdproj/                  The project's other data files
+│   └── dictionary.txt        Words added with Add to Project Dictionary, one per line
 ├── bookmarks.yaml            Bookmarks and kept dog-ears (unless stored per user)
 ├── index.md                  Content for the project root's view (optional)
 ├── index.yaml                View settings for the project root (optional)
@@ -62,6 +64,8 @@ my-project/
 | Name | Where | Role |
 |---|---|---|
 | `project.bdproj` | Root only | Project settings |
+| `.bdproj/` | Root only | The project's data files other than its settings (decided by the engineer in task 11). `project.bdproj` stays in the root so it can be double-clicked. |
+| `.bdproj/dictionary.txt` | Root only | The project's added spellcheck words: UTF-8, one word per line, edited by hand to remove words |
 | `bookmarks.yaml` | Root only | Bookmarks and kept dog-ears |
 | `index.md` / `<folder>.md` | Any folder | The folder view's header content. `index.md` wins if both exist. |
 | `index.yaml` / `<folder>.yaml` | Any folder | The folder's view settings. `index.yaml` wins if both exist. |
@@ -102,15 +106,32 @@ bookmarks:
 dogEars:
   keepOnClose: false                 # Project override of the program setting
 
+notes:
+  lowestTitleHeadingLevel: 6         # 1-6: a note's title is its first heading at this level or higher, otherwise its file name
+
 saving:                              # Project overrides of program settings. Omit a key to use the program value.
   autoSave: true
-  lineEnding: lf
+  delayMilliseconds: 1000            # Pause in typing before Auto Save saves or a recovery copy is written
+  maximumIntervalSeconds: 60         # Save even during uninterrupted typing after this long
+  saveOnFocusLoss: true              # With Auto Save, save when the window loses focus
+  saveOnTabSwitch: true              # With Auto Save, save a note when another tab becomes active
+  recoveryCopies: true
+  lineEnding: lf                     # lf | crlf
 
 footnotes:
   onDelete: comment                  # comment | delete | nothing (see the README)
 
 clearFormatting:
-  tableCellSeparator: space          # space | tab: how Clear Formatting separates a table's cells (see the README)
+  tableCellSeparator: space          # space | aligned | tab: how Clear Formatting separates a table's cells (see the README)
+
+spellcheck:                          # See the README. A note's own "spellcheck: true|false" front matter wins over enabled.
+  enabled: true
+  language: en-US                    # Only en-US is bundled
+  skipWordsWithDigits: true
+  skipAllCaps: false
+  skipComments: false
+  skipFrontMatter: false
+  skipAddresses: false               # Web, www., and email addresses written as plain text
 
 preview:
   keepFootnotesBeforePageBreaks: true  # Only used when exports.footnotePlacement is page (see the README)
@@ -121,7 +142,7 @@ exports:
 ```
 
 - Every key is optional. A missing key uses the program setting or the built-in default.
-- **When it's created:** opening a folder writes nothing to it. The project file is created with `version: 1` the first time the user changes a project setting or saves any file in the project.
+- **When it's created:** opening a folder writes nothing to it. The project file is created with `version: 1` the first time the user changes a project setting from its default. Once projects can be opened from the explorer, saving any file in the project will also create it (see plan.md, "File handling until projects exist").
 
 ## Bookmarks
 
@@ -159,6 +180,7 @@ Text of the note. #worldbuilding #npc
 | `created` | Creation timestamp (ISO 8601 with offset) |
 | `template` | Relative path to the note's template. Only templated notes have it. |
 | `tables` | Filter state for tables in the note (see below) |
+| `spellcheck` | `true` or `false`: the note's own spellcheck setting, written by View > Spellcheck. It wins over the project and program settings. |
 | Any other key | A template property value |
 
 ### The `created` timestamp
@@ -219,7 +241,7 @@ level: 4
 ```
 
 - The preview and exports render the template body with the note's values filled in.
-- The title is the first property used in an H1 (`name` here).
+- The title is the first property used in a heading at or above `notes.lowestTitleHeadingLevel` (`name` here), the same rule as other notes.
 - **Tags** come from both the template's fixed text (`#npc`, which applies to every note made from it) and the note's property values (`#archer`).
 - Properties become table columns in the table view.
 - Placeholders use `{{property}}`, a common convention that is unlikely in normal Markdown.
@@ -268,6 +290,7 @@ These are stored in `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\` 
 Data/
 ├── settings.yaml          Program settings (Auto Save, line endings, zoom, keep dog-ears, ...)
 ├── state.yaml             Recent files and folders, window layout, "do not ask again" answers
+├── dictionary.txt         Words added with Add to Dictionary, for every note (UTF-8, one per line)
 ├── trust.yaml             Files and projects trusted to run scripts
 ├── projects/
 │   └── <project-id>/
@@ -279,5 +302,9 @@ Data/
 ```
 
 - `<project-id>` is a hash of the project's full path. That gives each project a stable folder without writing an ID into the project.
+- **Until projects can be opened** (task 13), `recovery/` is flat. Each copy is `<id>.md`, with `<id>.yaml` beside it giving the note's `path` (empty for an untitled note) and when it was `saved`. A saved note's `<id>` is a hash of its full path; an untitled note's is `untitled-` and a random ID.
+- **`settings.yaml`** uses the same keys as the settings on the Project Settings page (such as `saving` and `notes.lowestTitleHeadingLevel`), plus `editor.wordWrap` and `zoom.percent`. File > App Settings will edit it; until then it's edited by hand, except for Auto Save, Word Wrap, and zoom, which the app writes when they change.
+- **`state.yaml`** holds `recentFiles`, `recentProjects`, `window.statusBar`, and the remembered line-ending answers `doNotAsk.lineEndings` (`convert` or `keep`) and `doNotAsk.mixedLineEndings` (`lf`, `crlf`, or `default`).
+- The app rewrites these files in LF, keeping keys it doesn't know. A file it can't parse is ignored, with a warning in the log, and isn't written over.
 - Program settings (`settings.yaml`) are kept separate from changing state (`state.yaml`), so a user can back up or copy their settings without their recent-files list.
 - `trust.yaml` is separate so it's easy to review or clear. Trust is keyed by full path.

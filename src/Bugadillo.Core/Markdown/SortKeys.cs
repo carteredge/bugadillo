@@ -11,7 +11,6 @@ namespace Bugadillo.Core.Markdown;
 public static partial class SortKeys
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAutoLinks()
         .UseEmphasisExtras(
             EmphasisExtraOptions.Strikethrough
             | EmphasisExtraOptions.Subscript

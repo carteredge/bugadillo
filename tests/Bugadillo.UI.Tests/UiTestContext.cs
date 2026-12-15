@@ -1,8 +1,14 @@
 using Bugadillo.Core.Dialogs;
+using Bugadillo.Core.Documents;
 using Bugadillo.Core.Display;
+using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Settings;
+using Bugadillo.Core.Spelling;
+using Bugadillo.Core.Tabs;
+using Bugadillo.Tests.Fakes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -48,7 +54,43 @@ public abstract class UiTestContext : BunitContext
         Services.AddScoped<DialogService>();
         Services.AddScoped<ApplicationCommands>();
         Services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        Services.AddSingleton(new SavingSettings());
+        Services.AddSingleton(UserData.LoadAsync(UserFolder.Path).GetAwaiter().GetResult());
+        Services.AddSingleton<TimeProvider>(Clock);
+        Services.AddSingleton<ISystemFileDialogs>(FileDialogs);
+        Services.AddSingleton<IWindowHost>(Window);
+        Services.AddSingleton<IFileWatcher>(Watcher);
+        Services.AddSingleton<IFileDrops>(Drops);
+        Services.AddSingleton<OpenNotes>();
+        Services.AddScoped<Workspace>();
+        Services.AddSingleton<IShellLauncher>(Shell);
+        Services.AddScoped<LinkFollower>();
+        Services.AddSingleton(new SpellingSettings());
+        Services.AddScoped<SpellChecker>();
+        Services.AddScoped(services => new RememberedPreferences(
+            services.GetRequiredService<UserData>(),
+            services.GetRequiredService<DocumentZoom>(),
+            services.GetRequiredService<WindowLayout>(),
+            file => UserFiles.SaveAsync(file, services.GetRequiredService<DialogService>(), NullLogger.Instance)));
     }
+
+    protected TemporaryFolder UserFolder { get; } = new();
+
+    protected ManualClock Clock { get; } = new();
+
+    protected FakeSystemFileDialogs FileDialogs { get; } = new();
+
+    protected FakeWindowHost Window { get; } = new();
+
+    protected FakeFileWatcher Watcher { get; } = new();
+
+    protected FakeFileDrops Drops { get; } = new();
+
+    protected FakeShellLauncher Shell { get; } = new();
+
+    protected Workspace Workspace => Services.GetRequiredService<Workspace>();
+
+    protected OpenNotes OpenNotes => Services.GetRequiredService<OpenNotes>();
 
     protected EditorSettings Settings { get; } = new();
 
@@ -58,5 +100,52 @@ public abstract class UiTestContext : BunitContext
 
     protected WindowLayout Layout => Services.GetRequiredService<WindowLayout>();
 
+    // Starts the window's workspace if needed and opens a note in a tab, as File > Open File would.
+    protected async Task<Tab> OpenNoteTabAsync(string name, string text)
+    {
+        await StartWorkspaceAsync();
+        var path = UserFolder.File(name);
+        await File.WriteAllTextAsync(path, text);
+        await Workspace.OpenAsync(path);
+        return Workspace.ActiveTab!;
+    }
+
+    // An untitled note in a new tab, holding the given text.
+    protected Tab NewNoteTab(string text = "")
+    {
+        StartWorkspaceAsync().GetAwaiter().GetResult();
+        Workspace.NewNote();
+        var tab = Workspace.ActiveTab!;
+        if (text.Length > 0)
+        {
+            Type(tab.Document!, text);
+        }
+
+        return tab;
+    }
+
+    // Replaces a note's text as an editor would, through its shared text.
+    protected static void Type(NoteDocument note, string text) =>
+        Assert.True(note.Text.Push(note.Text.Version, [new TextUpdate("test", ChangeSetJson.ReplaceAll(note.Text.Text.Length, text))]));
+
+    protected async Task StartWorkspaceAsync()
+    {
+        if (Workspace.ActiveTab is null)
+        {
+            await Workspace.StartAsync(work => work());
+        }
+    }
+
     protected DialogService Dialogs => Services.GetRequiredService<DialogService>();
+
+    protected SpellChecker Spelling => Services.GetRequiredService<SpellChecker>();
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            UserFolder.Dispose();
+        }
+    }
 }

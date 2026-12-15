@@ -29,13 +29,31 @@ None at the moment. "Bugadillo" is a working title; if the final name differs, r
 Items decided against for now, or postponed to a later stage:
 
 - **Light/dark mode toggle (styling task):** a toggle in the app to switch between light and dark themes. Proposed: three choices, Light, Dark, and Follow System, with Follow System as the default, saved in program settings. Until then, write all UI colors as CSS custom properties, so the dark theme only redefines the variables.
+- **Tabs, splits, and windows (task 12, decided by the engineer):** built in three reviewed stages:
+  1. shared documents and tabs in one window;
+  2. split groups and dragging between them;
+  3. multiple windows: New Window, Move to New Window, one dialog listing unsaved notes, and Exit closing every window.
+
+  Stage 1 was accepted, and task 12 checked off, by the engineer. Stages 2 and 3 became their own tasks in tasks.md, right after it. From the engineer's first review: a dragged tab shows a copy at the pointer and a line where it will land; the new-tab page is centered, scrolls when the window is small, and cuts long folders at the start so their end shows. From the second: each recent file on the new-tab page has a ✕ that removes it, from the File menu's list too, and both places offer Clear Recent Files (at the end of File > Open Recent File, and below the page's list), without asking. A removed file is added back when it's opened again. Also from the second: an empty File > Open Recent File opens to "No recent files" instead of being a placeholder, and File > Auto Save changes the project's value when the project sets it, instead of being disabled, and the project keeps that value even when it matches the program setting. From the third: double-clicking the tab strip's empty space opens a new-tab page at the end of the strip. Its known limits: a Project Settings tab belongs to the note it was opened from until projects can be opened (task 13), and each note keeps every accepted edit for as long as it's open.
+
+  The decisions:
+  - **New Tab (Ctrl + T, Ctrl + N)** opens a new-tab page with New Note, New View (disabled until views exist), Open File, and recent files. A window whose last tab closes shows it too.
+  - **Opening and closing:** closing the active tab activates the most recently used tab in its group. Project Settings opens in its own tab. Note links open in a new tab, or switch to one already open in the group.
+  - **Duplicate Tab, Split, and a note open in several windows** share one document: the same text and unsaved state, with each tab's own cursor, scroll, and edit or preview mode. Ctrl + Z undoes that tab's own edits. The editors stay in sync through a central copy in C#, with `@codemirror/collab` (installed in task 12).
+  - **Splits:** groups like VS Code's, each with its own tab strip, nesting rows and columns. Split Right/Left/Up/Down opens a duplicate of the tab in a new group on that side.
+  - **The tab strip:** tabs scroll sideways when they don't fit. Pinned tabs keep their title, show a pin in place of the ✕, and sit at the front. An unsaved tab shows ● in place of the ✕, and hovering shows the ✕.
+  - **Keys:** Ctrl + Tab and Ctrl + Shift + Tab go through tabs in most-recently-used order; Ctrl + Page Up and Ctrl + Page Down go in strip order. Ctrl + W or Ctrl + F4 closes, and Ctrl + Shift + T reopens.
+  - **Dragging** reorders tabs within a strip and moves them between groups.
+  - **Unsaved changes:** closing a window or exiting shows one dialog listing every unsaved note, with Save All, Don't Save, and Cancel.
+- **Dragging tabs between windows (task 12):** dragging a tab to another window, or out of a window to make a new one, is future work. The engineer chose not to build it in task 12.
 - **Select All Tabs:** add when tab grouping is added.
 - **Tab grouping.**
 - **Timeline view:** add when properties have data types, so that it can use a chosen date property.
 - **Property data types, dropdowns, and list fields for templates.**
 - **Free text in templated notes:** templated notes currently hold only properties.
 - **Encoding and save options:** add file saving options and a default encoding to project settings. Everything is UTF-8 for now.
-- **Additional spellcheck languages:** only US English is needed now.
+- **Additional spellcheck languages:** only US English is needed now. Adding one means bundling its Hunspell `.aff` and `.dic` (checking the dictionary's license) and adding it to `SpellingLanguages`; the language setting then offers it.
+- **Managing added spellcheck words (task 11):** the program and project word lists (`dictionary.txt` and `.bdproj/dictionary.txt`) are edited by hand to remove words, as the engineer chose. A page to review and remove them waits for App Settings.
 - **Installer and distribution:** decide on installer options before the first distribution. The editor's JavaScript bundle is currently built during the .NET build, so releases must be built on a machine with Node.js.
 - **Android app.** Development focuses on Windows until the Windows build is far enough along.
 - **Cloud backend and web app.**
@@ -66,9 +84,35 @@ Items decided against for now, or postponed to a later stage:
   - The menu bar isn't a Tab stop, following Windows: it's reached with Alt or the mouse. Decide whether it should be.
 - **Find in selection shortcut:** VS Code uses Alt + L, which the app keeps free for menus. The menus now use Alt + F, E, I, and V; Alt + L is free, but later menus may want it. Decide when the menus are complete.
 - **Clear Formatting inside `markdown` HTML blocks:** the formatting inside such a block isn't cleared, only its tags are removed (see design.md, "Clear formatting"). Fix by having Clear Formatting parse the expanded text, as `LiteralRegions` does, and map the edits back.
-- **Menu placeholders:** the File menu (file handling task), the export menus and Print (exports task), Settings (program settings), the View button's views (view tasks), and Bookmark (bookmarks task) are disabled placeholders. Each task wires its own items; the File menu items with shortcuts (Ctrl + S and so on) get them in the shortcut registry then.
+- **Menu placeholders:** these are disabled placeholders, and each task wires its own items:
+  - in File: New from Template, New View, New Folder, New Window, Open Folder, Open Recent Project (task 13), the export menus, Print, App Settings, Close File, and Close Folder;
+  - the View button's views and Bookmark.
+
+  Task 10 wired New Note, Open File, Open Recent File, Save, Save As, Save All, Auto Save, and Project Settings.
 - **Other context menus:** only the editor has its own right-click menu. The preview and the find panel's text boxes still show WebView2's menu, which includes developer items such as Inspect. Decide whether the preview gets its own menu (Copy, Select All), and turn off WebView2's default menu and developer tools in release builds, before the first deployment. The tab, table, and explorer context menus in concept.md will reuse `ContextMenu`.
+- **File handling until projects exist (decided in task 10):** notes open in tabs (task 12), but there's no explorer yet. These parts wait for later tasks:
+  - **Finding the project:** a note uses only a `project.bdproj` in its own folder. Once projects can be opened (task 13), the open project's root is used instead.
+  - **Creating the project file:** File > Project Settings creates `project.bdproj` next to the open note the first time a setting is changed from its default, first asking to save an untitled note. Once projects can be opened, the menu item is disabled unless a project is open, that prompt is removed, and saving any file in the project also creates the project file (until then, that trigger would clutter folders).
+  - **Open Recent Project:** the list is kept, but the submenu stays disabled until the explorer exists (task 13).
+  - **Recovery copies:** after a crash, only the newest copy is offered, and the others are left in place. Reviewing them will use the side panel once the project explorer exists.
+  - **The `created` timestamp** isn't written yet; it comes with the metadata task.
+  - **"Show Recent Files" program setting (requested during task 12):** turns the recent files on the new-tab page and in File > Open Recent File on or off. It belongs on the App Settings page.
+  - **Program settings page:** File > App Settings (renamed from Settings in task 10) stays a placeholder. Program settings can be changed only by editing `settings.yaml` until it's built.
+  - **Program-wide defaults for project settings (requested after task 10):** the user will need to change the defaults that projects inherit, for every project, from inside the app. The layering already supports it: a project setting that isn't set falls back to `settings.yaml`, and the Project Settings page's "Default (…)" labels already show that value. What's missing is the page to edit them, probably as part of App Settings, reusing the Project Settings controls.
+- **Web addresses dropped from a browser (added after task 10):** they become `[title](address)` links, or `![alt](address)` web images, instead of links to the browser's temporary file (see design.md, "Web addresses dropped from a browser"). Checked with Edge; Firefox still needs a manual check.
+- **Following links (added after task 10):** links can be followed (see design.md, "Following links"). Since task 12, a linked note opens in a new tab.
+- **Project data folder (decided in task 11):** project data files other than `project.bdproj` go in a `.bdproj/` folder at the project root, starting with the spellcheck word list. `project.bdproj` stays in the root. Later project files (such as ones from task 24, "Finalize project file structure and decide on file type") should follow this.
+- **Absolute links in exports:** a file dropped from another drive than the note's gets an absolute `file:///` link (task 10). Project exports will likely need to handle these separately, probably by asking the user what to do with them.
 - **Enforcing .NET coverage:** the .NET test runs report coverage but don't fail below 85%, unlike `npm run coverage`. The engineer declined enforcing it for now (after task 9).
+- **Popups and dialogs in small windows (decided after task 10):** everything the app draws is HTML inside one window, so nothing can extend past the window. The engineer chose VS Code's approach over native Windows menus: menus fit the window and scroll when they must (done after task 10, see design.md, "Staying in the window"). The same rule applies as the rest arrive: dialogs scroll inside themselves when the window is too small for them, and suggestion popups (link hints, spellcheck) open above the cursor when there's no room below. Interaction between separate instances of the program (for example, dragging a tab to another window) may run into the same limit and is deferred.
+- **Restoring windows to their virtual desktops (with tabs and New Window):** Windows doesn't put a reopened window back on its virtual desktop; each program has to, which is why Notepad gathers its windows on one desktop after a restart while Edge and Chrome don't. Planned:
+  - Register with `RegisterApplicationRestart`, so Windows relaunches the app after a restart for users with "Automatically save my restartable apps" turned on.
+  - Session restore: remember the open windows and their tabs, and reopen them at launch. This isn't in the plan otherwise; it belongs with the tabs and New Window tasks.
+  - **"Reopen files on start" program setting (requested after task 10):** when on, whatever was open when Bugadillo last closed reopens at launch. It's the user-facing switch for session restore and belongs on the App Settings page.
+  - **File > Exit closes every window (requested after task 10)**, so the whole session can reopen. MAUI doesn't stand in the way: `Application.Current.Windows` lists the open windows, `Application.Current.Quit()` closes them all, and Exit already asks about unsaved changes before quitting. The work is making the window services per window (today `MauiWindowHost` and the file-drop and image services are app-wide singletons, because there's one window), and asking about unsaved changes in every window before quitting.
+  - Questions to settle when this is built: the setting's default; whether closing one window with its ✕ removes it from the session (VS Code's rule: yes, unless it's the last window); and what reopens after a crash or a Windows restart (presumably the same session, with recovery copies offered as now).
+  - Save each window's virtual desktop with its session (`IVirtualDesktopManager.GetWindowDesktopId`) and move the window back when it reopens (`MoveWindowToDesktop`). A desktop that no longer exists leaves the window on the current one.
+  - All three are calls from the MAUI host, which already has each window's handle; the web view isn't involved. See [IVirtualDesktopManager](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ivirtualdesktopmanager) and [RegisterApplicationRestart](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart).
 - **Keep tables sorted:** an option to keep a Markdown table sorted automatically as rows are added. It would need the sort to be stored in the note's `tables` front matter, which currently stores only filters.
 
 ## Test Debt

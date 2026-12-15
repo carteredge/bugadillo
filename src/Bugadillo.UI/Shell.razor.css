@@ -29,6 +29,7 @@
 
 .tabs {
     grid-area: tabs;
+    min-width: 0;
     min-height: 2rem;
     border-bottom: 1px solid var(--border);
 }

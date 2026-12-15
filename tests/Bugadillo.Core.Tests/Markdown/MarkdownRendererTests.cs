@@ -15,6 +15,34 @@ public sealed class MarkdownRendererTests
     }
 
     [Fact]
+    public void RenderHtml_PointsLocalImagesAtTheImageHost_AndLeavesOthers()
+    {
+        var html = renderer.RenderHtml(
+            "![a](pics/a.png) ![b](https://example.com/b.png) <img src=\"c.png\" alt=\"c\"> [link](d.png)",
+            @"C:\notes\note.md");
+
+        Assert.Contains("src=\"https://local-image.bugadillo/?path=C%3A%5Cnotes%5Cpics%5Ca.png\"", html);
+        Assert.Contains("src=\"https://example.com/b.png\"", html);
+        Assert.Contains("src=\"https://local-image.bugadillo/?path=C%3A%5Cnotes%5Cc.png\"", html);
+        Assert.Contains("href=\"d.png\"", html);
+    }
+
+    [Fact]
+    public void RenderHtml_KeepsRelativeImages_InAnUntitledNote()
+    {
+        Assert.Contains("src=\"a.png\"", renderer.RenderHtml("![a](a.png)"));
+    }
+
+    [Fact]
+    public void RenderHtml_KeepsFileLinks_SoTheyCanBeFollowed()
+    {
+        var html = renderer.RenderHtml("[d](file:///D:/docs/d.pdf) <a href=\"javascript:alert(1)\">x</a>");
+
+        Assert.Contains("href=\"file:///D:/docs/d.pdf\"", html);
+        Assert.DoesNotContain("javascript", html);
+    }
+
+    [Fact]
     public void RenderHtml_RendersPipeTables()
     {
         var html = renderer.RenderHtml("| Item | Cost |\n|---|---|\n| Rope | 2 |");
@@ -33,9 +61,9 @@ public sealed class MarkdownRendererTests
     }
 
     [Fact]
-    public void RenderHtml_LinksBareUrls()
+    public void RenderHtml_LinksAngleBracketAddresses()
     {
-        var html = renderer.RenderHtml("See https://example.com for more.");
+        var html = renderer.RenderHtml("See <https://example.com> for more.");
 
         Assert.Contains("<a href=\"https://example.com\">", html);
     }
@@ -52,10 +80,18 @@ public sealed class MarkdownRendererTests
     [Fact]
     public void RenderHtml_KeepsMailtoLinks()
     {
-        var html = renderer.RenderHtml("[Write](mailto:someone@example.com)");
+        var html = renderer.RenderHtml("[Write](mailto:someone@example.com) and <other@example.com>");
 
         Assert.Contains("href=\"mailto:someone@example.com\"", html);
+        Assert.Contains("href=\"mailto:other@example.com\"", html);
     }
+
+    [Theory]
+    [InlineData("Go to https://example.com today")]
+    [InlineData("Go to www.example.com today")]
+    [InlineData("Mail me@example.com today")]
+    public void RenderHtml_LeavesBareAddressesAsText(string markdown) =>
+        Assert.DoesNotContain("<a ", renderer.RenderHtml(markdown));
 
     [Fact]
     public void RenderHtml_KeepsLayoutHtmlWithClassesAndIds()

@@ -123,6 +123,32 @@ public sealed class ClearFormattingTests
         Assert.Equal("A\tB\n1\t2", ClearAt(Table, Table.IndexOf('1'), Table.IndexOf('1') + 1, separator: TableCellSeparator.Tab));
 
     [Fact]
+    public void Clear_Tables_CanAlignColumnsWithSpaces()
+    {
+        const string text = "| Item | Cost | Note |\n|---|--:|:-:|\n| **Sword** | 15 | sharp |\n| Rope | 2 | x |";
+
+        Assert.Equal(
+            "Item   Cost  Note\nSword    15  sharp\nRope      2    x",
+            ClearAt(text, 2, 3, separator: TableCellSeparator.AlignedSpaces));
+    }
+
+    [Fact]
+    public void Clear_AlignedTables_CountWideCharactersAsTwoColumns()
+    {
+        const string text = "| 名前 | B |\n|---|---|\n| ab | c |";
+
+        Assert.Equal("名前  B\nab    c", ClearAt(text, 2, 3, separator: TableCellSeparator.AlignedSpaces));
+    }
+
+    [Fact]
+    public void Clear_AlignedTables_PadShortRows()
+    {
+        const string text = "| A | B | C |\n|---|---|---|\n| 1 |";
+
+        Assert.Equal("A  B  C\n1", ClearAt(text, 2, 3, separator: TableCellSeparator.AlignedSpaces));
+    }
+
+    [Fact]
     public void Clear_Tables_ClearEveryKindOfCellFormatting()
     {
         const string text = "| `code` | <span>x</span> | <https://e.com> | a<!-- c --> |\n|---|---|---|---|";

@@ -1,36 +1,220 @@
-@implements IDisposable
+@implements IAsyncDisposable
 @inject MarkdownRenderer Renderer
 @inject DocumentZoom Zoom
+@inject Workspace Workspace
+@inject LinkFollower Links
+@inject DialogService Dialogs
+@inject IJSRuntime JS
 
-<div class="document-pane">
-    <div class="document-body" style="--document-zoom: @Zoom.Scale.ToString(CultureInfo.InvariantCulture)">
-        <MarkdownEditor @ref="editor" Class="@(IsPreview ? "hidden" : null)" />
-        @if (IsPreview)
-        {
-            <article class="preview" tabindex="-1" @ref="preview">@((MarkupString)previewHtml)</article>
-        }
-    </div>
+<div class="document-pane @(IsActive ? null : "hidden")" role="tabpanel" id="panel-@Tab.Id" aria-labelledby="tab-@Tab.Id">
+    @switch (Tab.Kind)
+    {
+        case TabKind.NewTab:
+            <NewTabPage Tab="Tab" IsActive="IsActive" />
+            break;
+        case TabKind.ProjectSettings:
+            <ProjectSettingsPage Note="Note" OnClose="CloseAsync" />
+            break;
+        default:
+            @if (isSpellcheckNoticeShown)
+            {
+                <div class="note-notice" role="status">
+                    <span>This note has its own spellcheck setting, so it wasn't changed.</span>
+                    <button type="button" class="note-notice-action" @onclick="RemoveNoteSpellcheckSettingAsync">Remove this note's setting</button>
+                    <button type="button" class="note-notice-close" aria-label="Dismiss" title="Dismiss" @onclick="DismissSpellcheckNotice">✕</button>
+                </div>
+            }
+            <div class="document-body" style="--document-zoom: @Zoom.Scale.ToString(CultureInfo.InvariantCulture)" @ref="body">
+                <MarkdownEditor @ref="editor" Tab="Tab" Class="@(IsPreview ? "hidden" : null)" OnFollowLink="FollowLinkAsync" OnReady="EditorReady"
+                                FootnoteDeletionBehavior="Note.Settings.FootnoteDeletion" TableCellSeparator="Note.Settings.TableCellSeparator" />
+                @if (IsPreview)
+                {
+                    <article class="preview" tabindex="-1" @ref="preview">@((MarkupString)previewHtml)</article>
+                }
+            </div>
+            break;
+    }
 </div>
 
 @code {
+    private const string PreviewModulePath = "./_content/Bugadillo.UI/preview.js";
+
     private MarkdownEditor? editor;
     private ElementReference preview;
-    private bool focusEditorAfterRender;
-    private bool focusPreviewAfterRender;
+    private ElementReference body;
+    private IJSObjectReference? previewModule;
+    private IJSObjectReference? previewLinks;
+    private DotNetObjectReference<DocumentPane>? selfReference;
+    private bool focusAfterRender;
     private bool remeasureEditorAfterRender;
+    private bool wasActive;
+    private string? previewAnchorAfterRender;
     private string previewHtml = string.Empty;
+    private bool isSpellcheckNoticeShown;
 
-    public bool IsPreview { get; private set; }
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = null!;
+
+    [Parameter]
+    public bool IsActive { get; set; }
 
     [Parameter]
     public EventCallback OnModeChanged { get; set; }
 
-    protected override void OnInitialized() => Zoom.Changed += OnZoomChanged;
+    // Called with this pane once it exists, so the shell can send commands to the active tab's pane.
+    [Parameter]
+    public EventCallback<DocumentPane> OnRegistered { get; set; }
+
+    public bool IsPreview { get; private set; }
+
+    private NoteDocument Note => Tab.Document!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Zoom.Changed += OnZoomChanged;
+        if (Tab.IsNote)
+        {
+            Note.Changed += OnNoteChanged;
+            Note.NoteLoaded += OnNoteLoaded;
+            Note.SpellcheckSettingChanged += OnSpellcheckSettingChanged;
+        }
+
+        await OnRegistered.InvokeAsync(this);
+    }
+
+    // A tab that comes into view takes focus, and its editor measures itself again (it can't while hidden).
+    protected override void OnParametersSet()
+    {
+        if (IsActive && !wasActive)
+        {
+            focusAfterRender = true;
+            remeasureEditorAfterRender = true;
+        }
+
+        wasActive = IsActive;
+    }
+
+    // The project or program setting changed, but a note with its own, different setting keeps it; the notice says
+    // so. A note whose own value matches the new one isn't affected, so it gets no notice.
+    private void OnSpellcheckSettingChanged() => InvokeAsync(() =>
+    {
+        if (NoteSpellcheckSetting.Read(Note.Text.Text) is { } own && own != Note.Settings.Spellcheck)
+        {
+            isSpellcheckNoticeShown = true;
+            StateHasChanged();
+        }
+    });
+
+    private void DismissSpellcheckNotice() => isSpellcheckNoticeShown = false;
+
+    private async Task RemoveNoteSpellcheckSettingAsync()
+    {
+        isSpellcheckNoticeShown = false;
+        if (editor is null)
+        {
+            return;
+        }
+
+        var text = await editor.GetTextAsync();
+        if (NoteSpellcheckSetting.Remove(text) is { } edit)
+        {
+            await editor.ApplyEditAsync(edit, text);
+        }
+    }
+
+    // Writes the opposite of what applies now into the note's front matter.
+    public async Task ToggleSpellcheckAsync()
+    {
+        if (editor is null)
+        {
+            return;
+        }
+
+        isSpellcheckNoticeShown = false;
+        var text = await editor.GetTextAsync();
+        await editor.ApplyEditAsync(NoteSpellcheckSetting.Set(text, !SpellChecker.IsEnabled(Note, text)), text);
+        StateHasChanged();
+    }
+
+    public Task InsertAtDropAsync(string text) => editor?.InsertAtDropAsync(text) ?? Task.CompletedTask;
 
     private void OnZoomChanged()
     {
         remeasureEditorAfterRender = true;
         InvokeAsync(StateHasChanged);
+    }
+
+    private void OnNoteChanged() => InvokeAsync(StateHasChanged);
+
+    // A note reloaded while the preview shows is previewed again.
+    private void OnNoteLoaded() => InvokeAsync(() =>
+    {
+        isSpellcheckNoticeShown = false;
+        if (IsPreview)
+        {
+            previewHtml = Renderer.RenderHtml(Note.Text.Text, Note.NotePath);
+            StateHasChanged();
+        }
+    });
+
+    private Task CloseAsync() => Workspace.CloseAsync(Tab);
+
+    // A heading a link asked this tab to show is shown once its editor exists.
+    private Task EditorReady() => ShowPendingHeadingAsync();
+
+    private async Task ShowPendingHeadingAsync()
+    {
+        if (IsActive && editor is { IsReady: true } && Tab.HeadingToShow is { } heading)
+        {
+            Tab.HeadingToShow = null;
+            await ShowHeadingAsync(heading);
+        }
+    }
+
+    [JSInvokable]
+    public Task FollowLink(string link) => FollowLinkAsync(link);
+
+    // A link to a heading in another note opens that note's tab, which shows the heading.
+    public async Task FollowLinkAsync(string link)
+    {
+        if (await Links.FollowAsync(Tab, link) is not { } followed)
+        {
+            return;
+        }
+
+        if (followed.Tab == Tab)
+        {
+            await ShowHeadingAsync(followed.Heading);
+            return;
+        }
+
+        followed.Tab.HeadingToShow = followed.Heading;
+    }
+
+    // The preview is drawn again from the note first, so the heading is found in the current text.
+    private async Task ShowHeadingAsync(string heading)
+    {
+        if (editor is null)
+        {
+            return;
+        }
+
+        var text = await editor.GetTextAsync();
+        if (HeadingAnchors.Find(text, heading) is not { } anchor)
+        {
+            await Dialogs.ShowAsync(LinkDialogs.HeadingNotFound(heading));
+            return;
+        }
+
+        if (!IsPreview)
+        {
+            await editor.RevealAsync(anchor.Position);
+            return;
+        }
+
+        previewHtml = Renderer.RenderHtml(text, Note.NotePath);
+        previewAnchorAfterRender = anchor.Id;
+        StateHasChanged();
     }
 
     public async Task TogglePreviewAsync()
@@ -43,16 +227,15 @@
         if (IsPreview)
         {
             IsPreview = false;
-            focusEditorAfterRender = true;
             remeasureEditorAfterRender = true;
         }
         else
         {
-            previewHtml = Renderer.RenderHtml(await editor.GetTextAsync());
+            previewHtml = Renderer.RenderHtml(await editor.GetTextAsync(), Note.NotePath);
             IsPreview = true;
-            focusPreviewAfterRender = true;
         }
 
+        focusAfterRender = true;
         StateHasChanged();
         await OnModeChanged.InvokeAsync();
     }
@@ -67,15 +250,33 @@
 
     public async Task<EditorState> GetEditorStateAsync()
     {
+        if (!Tab.IsNote)
+        {
+            return EditorState.Unavailable with { IsOtherPage = true };
+        }
+
         var snapshot = editor is null ? null : await editor.SnapshotAsync();
         return snapshot is null
-            ? EditorState.Unavailable with { IsPreview = IsPreview }
-            : EditorState.From(snapshot, IsPreview);
+            ? EditorState.Unavailable with { IsPreview = IsPreview, Spellcheck = Note.Settings.Spellcheck }
+            : EditorState.From(snapshot, IsPreview) with { Spellcheck = SpellChecker.IsEnabled(Note, snapshot.Text) };
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (editor is null)
+        if (firstRender && Tab.IsNote)
+        {
+            selfReference = DotNetObjectReference.Create(this);
+            previewModule = await JS.InvokeAsync<IJSObjectReference>("import", PreviewModulePath);
+            previewLinks = await previewModule.InvokeAsync<IJSObjectReference>("registerPreviewLinks", body, selfReference);
+        }
+
+        if (previewAnchorAfterRender is { } anchor && IsPreview && previewModule is not null)
+        {
+            previewAnchorAfterRender = null;
+            await previewModule.InvokeAsync<bool>("scrollToAnchor", preview, anchor);
+        }
+
+        if (editor is not { IsReady: true } || !IsActive)
         {
             return;
         }
@@ -86,18 +287,50 @@
             await editor.RemeasureAsync();
         }
 
-        if (focusEditorAfterRender)
+        if (focusAfterRender)
         {
-            focusEditorAfterRender = false;
-            await editor.FocusAsync();
+            focusAfterRender = false;
+            if (IsPreview)
+            {
+                await preview.FocusAsync();
+            }
+            else
+            {
+                await editor.FocusAsync();
+            }
         }
 
-        if (focusPreviewAfterRender && IsPreview)
-        {
-            focusPreviewAfterRender = false;
-            await preview.FocusAsync();
-        }
+        await ShowPendingHeadingAsync();
     }
 
-    public void Dispose() => Zoom.Changed -= OnZoomChanged;
+    public async ValueTask DisposeAsync()
+    {
+        Zoom.Changed -= OnZoomChanged;
+        if (Tab.IsNote)
+        {
+            Note.Changed -= OnNoteChanged;
+            Note.NoteLoaded -= OnNoteLoaded;
+            Note.SpellcheckSettingChanged -= OnSpellcheckSettingChanged;
+        }
+
+        try
+        {
+            if (previewLinks is not null)
+            {
+                await previewLinks.InvokeVoidAsync("dispose");
+                await previewLinks.DisposeAsync();
+            }
+
+            if (previewModule is not null)
+            {
+                await previewModule.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
 }
