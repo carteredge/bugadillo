@@ -1,6 +1,7 @@
 using System.Text;
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Tabs;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,21 +9,29 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Bugadillo.Tests.Fakes;
 
 // A window's workspace with fake host services, temporary folders for notes and user data, and helpers for typing
-// into a note and letting time pass. Dialogs are answered from Answers.
+// into a note and letting time pass. Dialogs are answered from Answers. Windows opened from one harness share its
+// notes, folders, and session.
 public sealed class WorkspaceHarness : IDisposable
 {
     private readonly List<Task> dispatched = [];
     private readonly bool ownsFolders;
 
-    private WorkspaceHarness(UserData userData, SavingSettings saving, TemporaryFolder notes, TemporaryFolder appData, OpenNotes? sharedNotes)
+    private WorkspaceHarness(
+        UserData userData, SavingSettings saving, TemporaryFolder notes, TemporaryFolder appData, WorkspaceHarness? first, SavedSession? session)
     {
         Notes = notes;
         AppData = appData;
-        ownsFolders = sharedNotes is null;
+        ownsFolders = first is null;
         UserData = userData;
         Answers = new DialogAnswers(Dialogs);
-        OpenNotes = sharedNotes ?? new OpenNotes(FileDialogs, Watcher, saving, userData, Clock, NullLoggerFactory.Instance);
-        Workspace = new Workspace(Dialogs, FileDialogs, Window, Drops, OpenNotes, userData, saving, NullLogger<Workspace>.Instance)
+        OpenNotes = first?.OpenNotes ?? new OpenNotes(FileDialogs, Watcher, saving, userData, Clock, NullLoggerFactory.Instance);
+        OpenWindows = first?.OpenWindows ?? new OpenWindows();
+        SessionFile = first?.SessionFile ?? SessionFile.In(appData.Path);
+        Restore = first?.Restore ?? new SessionRestore(session, reopenFiles: true);
+        Recorder = first?.Recorder ?? new SessionRecorder(
+            OpenWindows, OpenNotes, SessionFile, Restore, userData, new SessionSettings(), Clock, NullLogger<SessionRecorder>.Instance);
+        Workspace = new Workspace(
+            Dialogs, FileDialogs, Window, Drops, OpenNotes, OpenWindows, Opener, userData, saving, Restore, Recorder, NullLogger<Workspace>.Instance)
         {
             InsertAtDrop = (tab, text) =>
             {
@@ -48,11 +57,21 @@ public sealed class WorkspaceHarness : IDisposable
 
     public FakeFileDrops Drops { get; } = new();
 
+    public FakeWindowOpener Opener { get; } = new();
+
+    public OpenWindows OpenWindows { get; }
+
     public ManualClock Clock { get; } = new();
 
     public UserData UserData { get; }
 
     public OpenNotes OpenNotes { get; }
+
+    public SessionFile SessionFile { get; }
+
+    public SessionRestore Restore { get; }
+
+    public SessionRecorder Recorder { get; }
 
     public Workspace Workspace { get; }
 
@@ -62,7 +81,7 @@ public sealed class WorkspaceHarness : IDisposable
 
     public string RecoveryFolder => Path.Combine(AppData.Path, "recovery");
 
-    public static async Task<WorkspaceHarness> CreateAsync(SavingSettings? saving = null, string? programSettings = null)
+    public static async Task<WorkspaceHarness> CreateAsync(SavingSettings? saving = null, string? programSettings = null, SavedSession? session = null)
     {
         var notes = new TemporaryFolder();
         var appData = new TemporaryFolder();
@@ -71,18 +90,18 @@ public sealed class WorkspaceHarness : IDisposable
             await File.WriteAllTextAsync(Path.Combine(appData.Path, "settings.yaml"), programSettings);
         }
 
-        return new WorkspaceHarness(await UserData.LoadAsync(appData.Path), saving ?? new SavingSettings(), notes, appData, sharedNotes: null);
+        return new WorkspaceHarness(await UserData.LoadAsync(appData.Path), saving ?? new SavingSettings(), notes, appData, first: null, session);
     }
 
-    // A second window: its own workspace and dialogs, sharing this one's notes and folders.
-    public WorkspaceHarness OpenAnotherWindow() => new(UserData, new SavingSettings(), Notes, AppData, OpenNotes);
+    // A second window: its own workspace and dialogs, sharing this one's notes, windows, folders, and session.
+    public WorkspaceHarness OpenAnotherWindow() => new(UserData, new SavingSettings(), Notes, AppData, this, session: null);
 
-    public Task StartAsync() => Workspace.StartAsync(work =>
+    public Task StartAsync(MovedTab? movedTab = null, SavedWindow? restored = null) => Workspace.StartAsync(work =>
     {
         var task = work();
         dispatched.Add(task);
         return task;
-    });
+    }, movedTab, restored);
 
     public async Task<string> WriteNoteAsync(string name, string text)
     {
@@ -125,6 +144,7 @@ public sealed class WorkspaceHarness : IDisposable
         Workspace.Dispose();
         if (ownsFolders)
         {
+            Recorder.Dispose();
             Notes.Dispose();
             AppData.Dispose();
         }

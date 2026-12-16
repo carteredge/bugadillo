@@ -1,4 +1,6 @@
 using AngleSharp.Dom;
+using System.Globalization;
+using Bugadillo.Core.Files;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Tabs;
@@ -19,8 +21,20 @@ public sealed class TabStripTests : UiTestContext
         registration.Mode = JSRuntimeMode.Loose;
     }
 
-    private IRenderedComponent<TabStrip> RenderStrip() =>
-        Render<TabStrip>(parameters => parameters.Add(strip => strip.OnCommand, request => requests.Add(request)));
+    private IRenderedComponent<TabStrip> RenderStrip(TabGroup? group = null, bool isActiveGroup = true) =>
+        Render<TabStrip>(parameters => parameters
+            .Add(strip => strip.Group, group ?? Workspace.ActiveGroup)
+            .Add(strip => strip.IsActiveGroup, isActiveGroup)
+            .Add(strip => strip.OnCommand, request => requests.Add(request)));
+
+    private static void ChooseFromMenu(IRenderedComponent<TabStrip> strip, Tab tab, string label)
+    {
+        TabElement(strip, tab).ContextMenu(new Microsoft.AspNetCore.Components.Web.MouseEventArgs { ClientX = 10, ClientY = 20 });
+        strip.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == label).Click();
+    }
+
+    private static IElement MenuItem(IRenderedComponent<TabStrip> strip, string label) =>
+        strip.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == label);
 
     private static IElement TabElement(IRenderedComponent<TabStrip> strip, Tab tab) => strip.Find($"#tab-{tab.Id}");
 
@@ -71,7 +85,7 @@ public sealed class TabStripTests : UiTestContext
         Assert.False(a.IsPinned);
 
         TabElement(strip, b).QuerySelector(".tab-close")!.Click();
-        Assert.DoesNotContain(b, Workspace.Group.Tabs);
+        Assert.DoesNotContain(b, Workspace.ActiveGroup.Tabs);
     }
 
     [Fact]
@@ -80,24 +94,46 @@ public sealed class TabStripTests : UiTestContext
         var a = await OpenNoteTabAsync("a.md", "# A");
         var strip = RenderStrip();
 
-        TabElement(strip, a).ContextMenu(new Microsoft.AspNetCore.Components.Web.MouseEventArgs { ClientX = 10, ClientY = 20 });
-        strip.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == "Pin Tab").Click();
+        ChooseFromMenu(strip, a, "Pin Tab");
+        ChooseFromMenu(strip, a, "Split Right");
 
-        Assert.Equal([new CommandRequest(Commands.PinTab, a.Id)], requests);
+        Assert.Equal([new CommandRequest(Commands.PinTab, a.Id), new CommandRequest(Commands.SplitRight, a.Id)], requests);
         Assert.Empty(strip.FindAll(".menu-popup"));
     }
 
     [Fact]
-    public async Task DraggedTabs_MoveWhereTheyWereDropped()
+    public async Task TheTabMenu_OffersDuplicateForNotes_AndSplitsForAllButProjectSettings()
     {
         var a = await OpenNoteTabAsync("a.md", "# A");
-        var b = await OpenNoteTabAsync("b.md", "# B");
+        Workspace.NewTab();
+        var page = Workspace.ActiveTab!;
+        Workspace.ShowProjectSettings(a);
+        var settings = Workspace.ActiveTab!;
         var strip = RenderStrip();
 
-        await strip.InvokeAsync(() => strip.Instance.MoveTab(b.Id, 0));
-        await strip.InvokeAsync(() => strip.Instance.MoveTab("gone", 0));
+        TabElement(strip, page).ContextMenu(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        Assert.Equal("true", MenuItem(strip, "Duplicate Tab").GetAttribute("aria-disabled"));
+        Assert.Null(MenuItem(strip, "Split Down").GetAttribute("aria-disabled"));
+        Assert.Null(MenuItem(strip, "Duplicate Tab").GetAttribute("title"));
 
-        Assert.Equal([b, a], Workspace.Group.Tabs);
+        TabElement(strip, settings).ContextMenu(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        Assert.Equal("true", MenuItem(strip, "Split Down").GetAttribute("aria-disabled"));
+        Assert.Equal("true", MenuItem(strip, "Move to New Window").GetAttribute("aria-disabled"));
+    }
+
+    [Fact]
+    public async Task AnInactiveGroupsStrip_IsMarked_AndShowsItsOwnTabs()
+    {
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        Workspace.Split(a, SplitSide.Right);
+        await OpenNoteTabAsync("b.md", "# B");
+
+        var left = RenderStrip(Workspace.Groups[0], isActiveGroup: false);
+
+        Assert.Contains("inactive-group", left.Find(".tab-strip").ClassList);
+        Assert.Equal(Workspace.Groups[0].Id, left.Find(".tab-strip").GetAttribute("data-group-id"));
+        Assert.Equal(["A"], left.FindAll(".tab-title").Select(title => title.TextContent));
+        Assert.DoesNotContain("inactive-group", RenderStrip().Find(".tab-strip").ClassList);
     }
 
     [Fact]
@@ -110,9 +146,25 @@ public sealed class TabStripTests : UiTestContext
 
         await strip.InvokeAsync(strip.Instance.NewTabAtEnd);
 
-        Assert.Equal(["A", "B", "New Tab"], Workspace.Group.Tabs.Select(tab => tab.Title));
+        Assert.Equal(["A", "B", "New Tab"], Workspace.ActiveGroup.Tabs.Select(tab => tab.Title));
         Assert.Equal(TabKind.NewTab, Workspace.ActiveTab!.Kind);
         strip.WaitForAssertion(() => Assert.Equal("New Tab", strip.Find(".tab.active").TextContent.Trim()));
+    }
+
+    [Fact]
+    public async Task MiddleClickingATab_ClosesIt_UnlessItIsPinned()
+    {
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        var b = await OpenNoteTabAsync("b.md", "# B");
+        Workspace.SetPinned(a, true);
+        var strip = RenderStrip();
+
+        await strip.InvokeAsync(() => strip.Instance.CloseTab(a.Id));
+        await strip.InvokeAsync(() => strip.Instance.CloseTab("missing"));
+        Assert.Equal([a, b], Workspace.ActiveGroup.Tabs);
+
+        await strip.InvokeAsync(() => strip.Instance.CloseTab(b.Id));
+        Assert.Equal([a], Workspace.ActiveGroup.Tabs);
     }
 
     [Fact]
@@ -133,7 +185,7 @@ public sealed class NewTabPageTests : UiTestContext
         Render<NewTabPage>(parameters => parameters.Add(page => page.Tab, Workspace.ActiveTab!).Add(page => page.IsActive, true));
 
     private static IElement Link(IRenderedComponent<NewTabPage> page, string text) =>
-        page.FindAll(".new-tab-link").First(link => link.TextContent.Contains(text, StringComparison.Ordinal));
+        page.FindAll(".start-page-link").First(link => link.TextContent.Contains(text, StringComparison.Ordinal));
 
     [Fact]
     public async Task NewNote_TakesThePagesPlace_AndNewViewWaitsForViews()
@@ -142,10 +194,10 @@ public sealed class NewTabPageTests : UiTestContext
         var page = RenderPage();
 
         Assert.True(Link(page, "New View").HasAttribute("disabled"));
-        Assert.Empty(page.FindAll(".new-tab-recent"));
+        Assert.Empty(page.FindAll(".file-list-item"));
         Link(page, "New Note").Click();
 
-        Assert.Equal(TabKind.Note, Assert.Single(Workspace.Group.Tabs).Kind);
+        Assert.Equal(TabKind.Note, Assert.Single(Workspace.ActiveGroup.Tabs).Kind);
     }
 
     [Fact]
@@ -155,10 +207,10 @@ public sealed class NewTabPageTests : UiTestContext
         await Workspace.CloseAsync(recent);
         var page = RenderPage();
 
-        Assert.Equal("recent.md", page.Find(".new-tab-name").TextContent);
-        Assert.Equal(Path.GetDirectoryName(recent.Document!.NotePath), page.Find(".new-tab-folder > bdi").TextContent);
+        Assert.Equal("recent.md", page.Find(".file-list-name").TextContent);
+        Assert.Equal(Path.GetDirectoryName(recent.Document!.NotePath), page.Find(".file-list-folder > bdi").TextContent);
         Link(page, "recent.md").Click();
-        page.WaitForAssertion(() => Assert.Equal("Recent", Assert.Single(Workspace.Group.Tabs).Title));
+        page.WaitForAssertion(() => Assert.Equal("Recent", Assert.Single(Workspace.ActiveGroup.Tabs).Title));
 
         Workspace.NewTab();
         var other = UserFolder.File("other.md");
@@ -166,7 +218,7 @@ public sealed class NewTabPageTests : UiTestContext
         FileDialogs.OpenAnswers.Enqueue(other);
         var second = RenderPage();
         Link(second, "Open File").Click();
-        second.WaitForAssertion(() => Assert.Equal(["Recent", "Other"], Workspace.Group.Tabs.Select(tab => tab.Title)));
+        second.WaitForAssertion(() => Assert.Equal(["Recent", "Other"], Workspace.ActiveGroup.Tabs.Select(tab => tab.Title)));
     }
 
     [Fact]
@@ -178,14 +230,76 @@ public sealed class NewTabPageTests : UiTestContext
         Services.GetRequiredService<UserData>().State.SetList("recentFiles", [second, first]);
         var page = RenderPage();
 
-        Assert.Equal("Remove second.md", page.FindAll(".new-tab-remove")[0].GetAttribute("aria-label"));
-        page.FindAll(".new-tab-remove")[0].Click();
-        page.WaitForAssertion(() => Assert.Equal(["first.md"], page.FindAll(".new-tab-name").Select(name => name.TextContent)));
+        Assert.Equal("Remove second.md", page.FindAll(".file-list-remove")[0].GetAttribute("aria-label"));
+        page.FindAll(".file-list-remove")[0].Click();
+        page.WaitForAssertion(() => Assert.Equal(["first.md"], page.FindAll(".file-list-name").Select(name => name.TextContent)));
         Assert.Equal([first], Workspace.RecentFiles);
 
         Link(page, "Clear Recent Files").Click();
-        page.WaitForAssertion(() => Assert.Empty(page.FindAll(".new-tab-recent")));
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll(".file-list-item")));
         Assert.Empty(Workspace.RecentFiles);
-        Assert.DoesNotContain(page.FindAll(".new-tab-link"), link => link.TextContent == "Clear Recent Files");
+        Assert.DoesNotContain(page.FindAll(".start-page-link"), link => link.TextContent == "Clear Recent Files");
+    }
+}
+
+public sealed class RecoveryPageTests : UiTestContext
+{
+    private RecoveryStore Store => new(Services.GetRequiredService<UserData>().RecoveryFolder);
+
+    private async Task<IRenderedComponent<RecoveryPage>> RenderPageAsync()
+    {
+        await StartWorkspaceAsync();
+        return Render<RecoveryPage>(parameters => parameters.Add(page => page.Tab, Workspace.ActiveTab!).Add(page => page.IsActive, true));
+    }
+
+    private static IElement Link(IRenderedComponent<RecoveryPage> page, string text) =>
+        page.FindAll(".start-page-link").First(link => link.TextContent.Contains(text, StringComparison.Ordinal));
+
+    [Fact]
+    public async Task ItListsEachCopy_WithItsTitleAndTime_AndASavedNotesFolder()
+    {
+        var path = UserFolder.File("saved.md");
+        await Store.WriteAsync(RecoveryKey.For(path), "no heading", Clock.Now);
+        await Store.WriteAsync(RecoveryKey.For(null), "# Lost", Clock.Now.AddMinutes(-1));
+
+        var page = await RenderPageAsync();
+
+        Assert.Equal(TabKind.Recovery, Workspace.ActiveTab!.Kind);
+        Assert.Equal(["saved", "Lost"], page.FindAll(".file-list-name").Select(name => name.TextContent));
+        Assert.Equal(Clock.Now.LocalDateTime.ToString("g", CultureInfo.CurrentCulture), page.FindAll(".file-list-time")[0].TextContent);
+        Assert.Equal(UserFolder.Path, page.Find(".file-list-folder > bdi").TextContent);
+        Assert.Single(page.FindAll(".file-list-folder"));
+        Assert.Equal(path, Link(page, "saved").GetAttribute("title"));
+        Assert.Equal("Lost", Link(page, "Lost").GetAttribute("title"));
+        Assert.Equal("Discard Lost", page.FindAll(".file-list-remove")[1].GetAttribute("aria-label"));
+    }
+
+    [Fact]
+    public async Task ChoosingACopy_RestoresIt_AndItsCrossDiscardsIt()
+    {
+        await Store.WriteAsync(RecoveryKey.For(null), "# First", Clock.Now);
+        await Store.WriteAsync(RecoveryKey.For(null), "# Second", Clock.Now.AddMinutes(-1));
+        var page = await RenderPageAsync();
+        var recovery = Workspace.ActiveTab!;
+
+        Link(page, "First").Click();
+        page.WaitForAssertion(() => Assert.Equal(["Second"], page.FindAll(".file-list-name").Select(name => name.TextContent)));
+        Assert.Equal(["Recovery", "First"], Workspace.AllTabs.Select(tab => tab.Title));
+
+        page.Find(".file-list-remove").Click();
+        page.WaitForAssertion(() => Assert.DoesNotContain(recovery, Workspace.AllTabs));
+        Assert.Equal(["First"], Workspace.AllTabs.Select(tab => tab.Title));
+    }
+
+    [Fact]
+    public async Task RestoreAll_RestoresEveryCopy()
+    {
+        await Store.WriteAsync(RecoveryKey.For(null), "# First", Clock.Now);
+        await Store.WriteAsync(RecoveryKey.For(null), "# Second", Clock.Now.AddMinutes(-1));
+        var page = await RenderPageAsync();
+
+        Link(page, "Restore All").Click();
+
+        page.WaitForAssertion(() => Assert.Equal(["First", "Second"], Workspace.AllTabs.Select(tab => tab.Title)));
     }
 }

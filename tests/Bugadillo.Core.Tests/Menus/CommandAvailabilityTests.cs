@@ -114,6 +114,40 @@ public sealed class CommandAvailabilityTests
     }
 
     [Fact]
+    public void Splits_AreAvailable_ExceptOnProjectSettings()
+    {
+        Assert.True(CommandAvailability.For(Commands.SplitRight, Editing, new WindowLayout()).Enabled);
+        Assert.True(CommandAvailability.For(Commands.SplitDown, EditorState.Unavailable with { IsOtherPage = true }, new WindowLayout()).Enabled);
+        Assert.False(CommandAvailability.For(Commands.SplitUp, Editing with { CanSplit = false }, new WindowLayout()).Enabled);
+
+        var split = MenuBar.Menus.Single(menu => menu.Label == "View").Items.Single(item => item.Label == "Split");
+        Assert.Equal([Commands.SplitRight, Commands.SplitLeft, Commands.SplitUp, Commands.SplitDown], split.Items.Select(item => item.Command));
+        Assert.Equal("Ctrl+\\", split.Items[0].ShortcutLabel);
+    }
+
+    [Fact]
+    public void TabMenuItems_DuplicateNotesOnly_SplitAndMoveWhereAllowed()
+    {
+        var menu = ContextMenus.Tab("id", isPinned: false);
+        MenuItem Item(string label) => menu.Items.Single(item => item.Label == label);
+        var note = new TabMenuState(IsNote: true, CanSplit: true, CanMoveToNewWindow: true);
+        var page = new TabMenuState(IsNote: false, CanSplit: true, CanMoveToNewWindow: true);
+        var settings = new TabMenuState(IsNote: false, CanSplit: false, CanMoveToNewWindow: false);
+
+        Assert.True(ContextMenus.IsTabItemEnabled(Item("Duplicate Tab"), note));
+        Assert.False(ContextMenus.IsTabItemEnabled(Item("Duplicate Tab"), page));
+        Assert.False(ContextMenus.IsTabItemEnabled(Item("Split Left"), settings));
+        Assert.True(ContextMenus.IsTabItemEnabled(Item("Split Left"), page));
+        Assert.True(ContextMenus.IsTabItemEnabled(Item("Move to New Window"), note));
+        Assert.False(ContextMenus.IsTabItemEnabled(Item("Move to New Window"), note with { CanMoveToNewWindow = false }));
+        Assert.False(ContextMenus.IsTabItemEnabled(Item("Select All Tabs"), note));
+        Assert.True(ContextMenus.IsTabItemEnabled(Item("New Tab"), note));
+        Assert.Equal("id", Item("Move to New Window").Argument);
+        Assert.Equal(Commands.MoveToNewWindow, Item("Move to New Window").Command);
+        Assert.Equal("id", Item("New Tab").Argument);
+    }
+
+    [Fact]
     public void ASubmenuWithAMessage_Opens_ThoughTheMessageCantBeChosen()
     {
         var recent = MenuBar.Create([])[0].Items.Single(item => item.Label == "Open Recent File");

@@ -1,30 +1,33 @@
 using Bugadillo.App.Hosting;
+using Bugadillo.Core.Sessions;
 using Microsoft.Extensions.Logging;
 
 namespace Bugadillo.App;
 
 public partial class App : Application
 {
-    private readonly ILogger<App> logger;
-    private readonly MauiWindowHost windowHost;
+    // How long the session may take to be written when Windows ends the user's session, which waits for it.
+    private static readonly TimeSpan SessionEndTimeout = TimeSpan.FromSeconds(4);
 
-    public App(ILogger<App> logger, MauiWindowHost windowHost)
+    private readonly ILogger<App> logger;
+    private readonly AppWindows windows;
+
+    public App(ILogger<App> logger, AppWindows windows, SessionRecorder recorder)
     {
         InitializeComponent();
         this.logger = logger;
-        this.windowHost = windowHost;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => LogLifecycle("Process exiting");
+        this.windows = windows;
+        windows.SessionEnding += () => recorder.EndNow(SessionEndTimeout);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => logger.LogInformation("Process exiting (process {ProcessId})", Environment.ProcessId);
+#if WINDOWS
+        var restartResult = Platforms.Windows.NativeWindows.RegisterRestart();
+        if (restartResult != 0)
+        {
+            logger.LogWarning("Couldn't register to be relaunched after Windows restarts (HRESULT {Result:X8}).", restartResult);
+        }
+#endif
     }
 
-    protected override Window CreateWindow(IActivationState? activationState)
-    {
-        var window = new Window(new MainPage()) { Title = "Bugadillo" };
-        windowHost.Attach(window);
-        window.Created += (_, _) => LogLifecycle("Window opened");
-        window.Destroying += (_, _) => LogLifecycle("Window closed");
-        return window;
-    }
-
-    private void LogLifecycle(string lifecycleEvent) =>
-        logger.LogInformation("{LifecycleEvent} (process {ProcessId})", lifecycleEvent, Environment.ProcessId);
+    // The first window; later ones are opened by AppWindows.
+    protected override Window CreateWindow(IActivationState? activationState) => windows.CreateFirst();
 }

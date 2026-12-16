@@ -18,22 +18,25 @@ public sealed class OpenNotes(
 {
     private readonly Dictionary<NoteDocument, int> holders = [];
 
+    // The recovery copies listed in the recovery tab, which every note checks before saving.
+    public RecoveryList Recovery { get; } = new(new RecoveryStore(userData.RecoveryFolder));
+
     public IEnumerable<NoteDocument> All => holders.Keys;
 
     // A new, untitled note, held once.
     public NoteDocument CreateUntitled(DialogService dialogs, Func<Func<Task>, Task> dispatch) =>
-        Hold(new NoteDocument(dialogs, fileDialogs, watcher, saving, userData, clock, loggers.CreateLogger<NoteDocument>(), dispatch));
+        Hold(new NoteDocument(dialogs, fileDialogs, watcher, saving, userData, Recovery, clock, loggers.CreateLogger<NoteDocument>(), dispatch));
 
     // The note at a path, held once more: the one already open, or a newly read one. Null if it couldn't be read.
-    public async Task<NoteDocument?> OpenAsync(string path, DialogService dialogs, Func<Func<Task>, Task> dispatch)
+    public async Task<NoteDocument?> OpenAsync(string path, DialogService dialogs, Func<Func<Task>, Task> dispatch, bool rememberRecent = true)
     {
         if (Find(path) is { } open)
         {
             return Hold(open);
         }
 
-        var note = new NoteDocument(dialogs, fileDialogs, watcher, saving, userData, clock, loggers.CreateLogger<NoteDocument>(), dispatch);
-        if (await note.OpenAsync(path))
+        var note = new NoteDocument(dialogs, fileDialogs, watcher, saving, userData, Recovery, clock, loggers.CreateLogger<NoteDocument>(), dispatch);
+        if (await note.OpenAsync(path, rememberRecent))
         {
             return Hold(note);
         }
@@ -44,6 +47,8 @@ public sealed class OpenNotes(
 
     public NoteDocument? Find(string path) =>
         holders.Keys.FirstOrDefault(note => note.NotePath is { } notePath && RecentItems.SamePath(notePath, path));
+
+    public NoteDocument? FindByRecoveryId(string id) => holders.Keys.FirstOrDefault(note => note.RecoveryId == id);
 
     public NoteDocument Hold(NoteDocument note)
     {

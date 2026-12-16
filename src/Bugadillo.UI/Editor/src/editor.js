@@ -1,4 +1,4 @@
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { history, redoDepth, undoDepth } from "@codemirror/commands";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -38,9 +38,14 @@ const theme = EditorView.theme({
     },
 });
 
+// Within the text, for a placement taken from another editor on the same note.
+const clamp = (position, length) => Math.min(Math.max(position, 0), length);
+
 // One tab's editor on a note. The text and its version come from the note's central copy in C#, which `sync`
-// keeps it in step with; options.clientId names this tab to it.
+// keeps it in step with; options.clientId names this tab to it. options.placement, from a tab moved from another
+// window or reopened from the session, sets where the selection and the top of the view start.
 export function createEditor(parent, text, dotnet, options) {
+    const placement = options.placement;
     const commands = editorCommands(dotnet);
     const spelling = spellcheck(text => dotnet.invokeMethodAsync("CheckSpelling", text), options.spellcheckDelay ?? defaultSpellcheckDelay);
     const drop = fileDrop(
@@ -58,6 +63,7 @@ export function createEditor(parent, text, dotnet, options) {
 
     const state = EditorState.create({
         doc: text,
+        selection: placement ? EditorSelection.single(clamp(placement.anchor, text.length), clamp(placement.head, text.length)) : undefined,
         extensions: [
             history(),
             drawSelection(),
@@ -82,6 +88,32 @@ export function createEditor(parent, text, dotnet, options) {
 
     const view = new EditorView({ parent, state });
 
+    // A hidden editor (a tab that isn't showing) can't scroll and reads its scroll position as 0. So the top it was
+    // given waits until it's shown, and while hidden it reports the top it last showed.
+    const isShown = () => view.scrollDOM.clientHeight > 0;
+    const topNow = () => view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+    let pendingTop = placement ? placement.top : null;
+    let lastTop = 0;
+    const showPendingTop = () => {
+        if (pendingTop !== null && isShown()) {
+            view.dispatch({ effects: EditorView.scrollIntoView(clamp(pendingTop, view.state.doc.length), { y: "start" }) });
+            pendingTop = null;
+        }
+    };
+    const reportedTop = () => {
+        if (pendingTop !== null) {
+            return clamp(pendingTop, view.state.doc.length);
+        }
+
+        return isShown() ? topNow() : lastTop;
+    };
+    view.scrollDOM.addEventListener("scroll", () => {
+        if (isShown()) {
+            lastTop = topNow();
+        }
+    });
+    showPendingTop();
+
     // Menus and toolbar buttons take focus, so the editor gets it back before a command runs.
     function runCommand(name, args) {
         const command = commands[name];
@@ -96,7 +128,10 @@ export function createEditor(parent, text, dotnet, options) {
     return {
         getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
-        remeasure: () => view.requestMeasure(),
+        remeasure: () => {
+            view.requestMeasure();
+            showPendingTop();
+        },
         runCommand,
         pullUpdates: () => synced.pull(),
         insertAtDrop: insertedText => drop.insertAtDrop(view, insertedText),
@@ -127,6 +162,12 @@ export function createEditor(parent, text, dotnet, options) {
             undoDepth: undoDepth(view.state),
             redoDepth: redoDepth(view.state),
             wordWrap: isWordWrapping(view.state),
+        }),
+        // The selection, and the start of the line at the top of the view.
+        placement: () => ({
+            anchor: view.state.selection.main.anchor,
+            head: view.state.selection.main.head,
+            top: reportedTop(),
         }),
         destroy: () => view.destroy(),
     };

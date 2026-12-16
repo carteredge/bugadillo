@@ -50,6 +50,8 @@ public static class Commands
     public const string ToggleAutoSave = "toggleAutoSave";
     public const string ProjectSettings = "projectSettings";
     public const string NewTab = "newTab";
+    public const string NewWindow = "newWindow";
+    public const string MoveToNewWindow = "moveToNewWindow";
     public const string CloseTab = "closeTab";
     public const string ReopenClosedTab = "reopenClosedTab";
     public const string NextTab = "nextTab";
@@ -64,11 +66,33 @@ public static class Commands
     public const string PinTab = "pinTab";
     public const string UnpinTab = "unpinTab";
     public const string DuplicateTab = "duplicateTab";
+    public const string SplitRight = "splitRight";
+    public const string SplitLeft = "splitLeft";
+    public const string SplitUp = "splitUp";
+    public const string SplitDown = "splitDown";
+    public const string FocusGroup1 = "focusGroup1";
+    public const string FocusGroup2 = "focusGroup2";
+    public const string FocusGroup3 = "focusGroup3";
+    public const string FocusGroup4 = "focusGroup4";
+    public const string FocusGroup5 = "focusGroup5";
+    public const string FocusGroup6 = "focusGroup6";
+    public const string FocusGroup7 = "focusGroup7";
+    public const string FocusGroup8 = "focusGroup8";
+    public const string FocusGroupLeft = "focusGroupLeft";
+    public const string FocusGroupRight = "focusGroupRight";
+    public const string FocusGroupAbove = "focusGroupAbove";
+    public const string FocusGroupBelow = "focusGroupBelow";
+
+    // Ctrl + 1 to 8, in order.
+    public static IReadOnlyList<string> FocusGroups { get; } =
+        [FocusGroup1, FocusGroup2, FocusGroup3, FocusGroup4, FocusGroup5, FocusGroup6, FocusGroup7, FocusGroup8];
 }
 
 public sealed record ShortcutBinding(string Command, IReadOnlyList<string> Keys, string Label);
 
-public sealed record ApplicationKeyBinding(string Command, string Key, bool Control, bool Shift, bool Alt);
+public sealed record ApplicationKeyChord(string Key, bool Control, bool Shift, bool Alt);
+
+public sealed record ApplicationKeyBinding(string Command, string Key, bool Control, bool Shift, bool Alt, ApplicationKeyChord? Prefix = null);
 
 // The one list of command shortcuts. Menus take their labels from here, and the editor and the application
 // bind their keys from here. Plain navigation and editing keys (arrows, Home, Backspace) aren't commands and
@@ -96,13 +120,25 @@ public static class Shortcuts
         new(Commands.Save, ShortcutScope.Application, [KeyChord.Ctrl("s")]),
         new(Commands.SaveAll, ShortcutScope.Application, [KeyChord.CtrlShift("s")]),
         new(Commands.NewTab, ShortcutScope.Application, [KeyChord.Ctrl("t"), KeyChord.Ctrl("n")]),
+        new(Commands.NewWindow, ShortcutScope.Application, [KeyChord.CtrlShift("n")]),
         new(Commands.CloseTab, ShortcutScope.Application, [KeyChord.Ctrl("w"), KeyChord.Ctrl("F4")]),
         new(Commands.ReopenClosedTab, ShortcutScope.Application, [KeyChord.CtrlShift("t")]),
         new(Commands.NextTab, ShortcutScope.Application, [KeyChord.Ctrl("PageDown")]),
         new(Commands.PreviousTab, ShortcutScope.Application, [KeyChord.Ctrl("PageUp")]),
         new(Commands.NextRecentTab, ShortcutScope.Application, [KeyChord.Ctrl("Tab")]),
         new(Commands.PreviousRecentTab, ShortcutScope.Application, [KeyChord.CtrlShift("Tab")]),
+        new(Commands.SplitRight, ShortcutScope.Application, [KeyChord.Ctrl("\\")]),
+        .. Commands.FocusGroups.Select((command, index) =>
+            new Shortcut(command, ShortcutScope.Application, [KeyChord.Ctrl($"{index + 1}")])),
+        GroupNeighbor(Commands.FocusGroupLeft, "ArrowLeft"),
+        GroupNeighbor(Commands.FocusGroupRight, "ArrowRight"),
+        GroupNeighbor(Commands.FocusGroupAbove, "ArrowUp"),
+        GroupNeighbor(Commands.FocusGroupBelow, "ArrowDown"),
     ];
+
+    // Ctrl + K, then the arrow, with or without Ctrl still held.
+    private static Shortcut GroupNeighbor(string command, string arrow) =>
+        new(command, ShortcutScope.Application, [new KeyChord(arrow), KeyChord.Ctrl(arrow)], Prefix: KeyChord.Ctrl("k"));
 
     public static string? LabelFor(string command) => All.FirstOrDefault(shortcut => shortcut.Command == command)?.Label;
 
@@ -114,6 +150,10 @@ public static class Shortcuts
     public static IReadOnlyList<ApplicationKeyBinding> ApplicationBindings() =>
         All.Where(shortcut => shortcut.Scope == ShortcutScope.Application)
             .SelectMany(shortcut => shortcut.Chords.Select(chord =>
-                new ApplicationKeyBinding(shortcut.Command, chord.Key, chord.Control, chord.Shift, chord.Alt)))
+                new ApplicationKeyBinding(shortcut.Command, chord.Key, chord.Control, chord.Shift, chord.Alt, PrefixOf(shortcut))))
             .ToList();
+
+    private static ApplicationKeyChord? PrefixOf(Shortcut shortcut) => shortcut.Prefix is { } prefix
+        ? new ApplicationKeyChord(prefix.Key, prefix.Control, prefix.Shift, prefix.Alt)
+        : null;
 }

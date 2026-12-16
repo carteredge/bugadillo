@@ -1,5 +1,9 @@
 // Application shortcuts work wherever focus is, so they're caught before the editor or any other element sees them.
 // For single characters other than letters, the character typed already reflects Shift, so Shift isn't compared.
+// A binding with a prefix is a chord: the prefix (such as Ctrl + K) is caught and waits for the next key, which runs
+// the binding it matches, or goes on as usual when none does.
+
+const modifierKeys = new Set(["Control", "Shift", "Alt", "Meta"]);
 
 function isShiftIgnored(key) {
     return key.length === 1 && key.toLowerCase() === key.toUpperCase();
@@ -12,16 +16,49 @@ function matches(binding, event) {
         && (isShiftIgnored(binding.key) || event.shiftKey === binding.shift);
 }
 
-export function registerApplicationShortcuts(dotnet, bindings) {
-    const listener = event => {
-        const binding = bindings.find(candidate => matches(candidate, event));
-        if (!binding) {
-            return;
-        }
+const samePrefix = (first, second) =>
+    first.key === second.key && first.control === second.control && first.shift === second.shift && first.alt === second.alt;
 
+export function registerApplicationShortcuts(dotnet, bindings) {
+    let pendingPrefix = null;
+
+    const run = (event, binding) => {
         event.preventDefault();
         event.stopPropagation();
         dotnet.invokeMethodAsync("RunCommand", binding.command);
+    };
+
+    const afterPrefix = event => {
+        if (modifierKeys.has(event.key)) {
+            return;
+        }
+
+        const prefix = pendingPrefix;
+        pendingPrefix = null;
+        const binding = bindings.find(candidate => candidate.prefix && samePrefix(candidate.prefix, prefix) && matches(candidate, event));
+        if (binding) {
+            run(event, binding);
+        }
+    };
+
+    const listener = event => {
+        if (pendingPrefix) {
+            afterPrefix(event);
+            return;
+        }
+
+        const binding = bindings.find(candidate => !candidate.prefix && matches(candidate, event));
+        if (binding) {
+            run(event, binding);
+            return;
+        }
+
+        const prefix = bindings.find(candidate => candidate.prefix && matches(candidate.prefix, event))?.prefix;
+        if (prefix) {
+            pendingPrefix = prefix;
+            event.preventDefault();
+            event.stopPropagation();
+        }
     };
 
     // Ctrl + Tab steps through recently used tabs while Ctrl is held; releasing it settles on the tab reached.

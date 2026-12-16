@@ -10,6 +10,7 @@ using Bugadillo.Core.Settings;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Logging;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Spelling;
 using Bugadillo.Core.Tabs;
 
@@ -37,15 +38,24 @@ public static class MauiProgram
         builder.Services.AddSingleton(spellingResult.Settings);
         var savingResult = SettingsReader.Read<SavingSettings>(configurationResult.Configuration, SavingSettings.SectionName);
         builder.Services.AddSingleton(savingResult.Settings);
+        var sessionResult = SettingsReader.Read<SessionSettings>(configurationResult.Configuration, SessionSettings.SectionName);
+        builder.Services.AddSingleton(sessionResult.Settings);
         // Loaded off the UI thread: waiting here on a read that resumes on the UI thread would deadlock startup.
         var appDataFolder = FileSystem.AppDataDirectory;
-        builder.Services.AddSingleton(Task.Run(() => UserData.LoadAsync(appDataFolder)).GetAwaiter().GetResult());
+        var userData = Task.Run(() => UserData.LoadAsync(appDataFolder)).GetAwaiter().GetResult();
+        builder.Services.AddSingleton(userData);
+        var sessionFile = SessionFile.In(appDataFolder);
+        var savedSession = Task.Run(sessionFile.ReadAsync).GetAwaiter().GetResult();
+        builder.Services.AddSingleton(sessionFile);
+        builder.Services.AddSingleton(new SessionRestore(savedSession.Session, SessionRestore.ReopenFiles(userData, sessionResult.Settings)));
+        builder.Services.AddSingleton<SessionRecorder>();
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddScoped<DocumentZoom>();
         builder.Services.AddScoped<WindowLayout>();
         builder.Services.AddScoped<DialogService>();
         builder.Services.AddScoped<ApplicationCommands>();
         builder.Services.AddSingleton<OpenNotes>();
+        builder.Services.AddSingleton<OpenWindows>();
         builder.Services.AddScoped<Workspace>();
         builder.Services.AddScoped<LinkFollower>();
         builder.Services.AddScoped<SpellChecker>();
@@ -56,10 +66,11 @@ public static class MauiProgram
             file => UserFiles.SaveAsync(file, services.GetRequiredService<DialogService>(), services.GetRequiredService<ILogger<RememberedPreferences>>())));
         builder.Services.AddSingleton<ISystemClipboard, MauiClipboard>();
         builder.Services.AddSingleton<IApplicationLifetime, MauiApplicationLifetime>();
-        builder.Services.AddSingleton<MauiWindowHost>();
-        builder.Services.AddSingleton<IWindowHost>(services => services.GetRequiredService<MauiWindowHost>());
-        builder.Services.AddSingleton<WebViewFileDrops>();
-        builder.Services.AddSingleton<IFileDrops>(services => services.GetRequiredService<WebViewFileDrops>());
+        builder.Services.AddSingleton<AppWindows>();
+        builder.Services.AddSingleton<IWindowOpener>(services => services.GetRequiredService<AppWindows>());
+        builder.Services.AddScoped<WindowConnection>();
+        builder.Services.AddScoped<IWindowHost>(services => services.GetRequiredService<WindowConnection>());
+        builder.Services.AddScoped<IFileDrops>(services => services.GetRequiredService<WindowConnection>());
         builder.Services.AddSingleton<IFileWatcher, FileWatcher>();
         builder.Services.AddSingleton<IShellLauncher, ShellLauncher>();
         builder.Services.AddSingleton<LocalImageServer>();
@@ -74,7 +85,7 @@ public static class MauiProgram
 
         var app = builder.Build();
         app.Services.GetRequiredService<UnhandledExceptionLogger>().Register();
-        LogStartupErrors(app.Services, configurationResult.Error, loggingResult.Error, editorResult.Error, zoomResult.Error, zoomResult.Settings.ValidationError, spellingResult.Error, savingResult.Error);
+        LogStartupErrors(app.Services, configurationResult.Error, loggingResult.Error, editorResult.Error, zoomResult.Error, zoomResult.Settings.ValidationError, spellingResult.Error, savingResult.Error, sessionResult.Error, savedSession.Error);
         return app;
     }
 

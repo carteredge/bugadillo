@@ -1,5 +1,6 @@
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
+using Bugadillo.Core.Tabs;
 
 namespace Bugadillo.Tests.Fakes;
 
@@ -24,15 +25,35 @@ public sealed class FakeSystemFileDialogs : ISystemFileDialogs
 
 public sealed class FakeWindowHost : IWindowHost
 {
+    public event Action? Activated;
+
     public event Action? Deactivated;
 
+    public event Action? Closed;
+
     public Func<Task<bool>>? ConfirmClose { get; set; }
+
+    public WindowFrame? Frame { get; set; }
+
+    public string? DesktopId { get; set; }
 
     public string Title { get; private set; } = "";
 
     public void SetTitle(string title) => Title = title;
 
     public void Deactivate() => Deactivated?.Invoke();
+
+    public void Activate() => Activated?.Invoke();
+
+    public void Close() => Closed?.Invoke();
+}
+
+// Records the windows asked for instead of opening them.
+public sealed class FakeWindowOpener : IWindowOpener
+{
+    public List<MovedTab?> Opened { get; } = [];
+
+    public void OpenWindow(MovedTab? movedTab = null) => Opened.Add(movedTab);
 }
 
 public sealed class FakeFileWatcher : IFileWatcher

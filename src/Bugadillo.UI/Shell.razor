@@ -5,6 +5,7 @@
 @inject WindowLayout Layout
 @inject Workspace Workspace
 @inject RememberedPreferences Preferences
+@inject WindowConnection Connection
 @inject ILogger<Shell> Logger
 
 <ErrorBoundary>
@@ -15,15 +16,8 @@
                 <ToolbarButtons IsPreview="IsPreview" OnCommand="RunCommandAsync" />
             </header>
             <aside class="side-panel" aria-label="Project explorer"></aside>
-            <nav class="tabs" aria-label="Open items">
-                <TabStrip OnCommand="RunCommandAsync" />
-            </nav>
             <main class="document">
-                @foreach (var tab in Workspace.Group.Tabs)
-                {
-                    <DocumentPane @key="tab.Id" Tab="tab" IsActive="tab == Workspace.ActiveTab" OnModeChanged="StateHasChanged"
-                                  OnRegistered="pane => panes[tab.Id] = pane" />
-                }
+                <GroupArea OnCommand="RunCommandAsync" OnModeChanged="StateHasChanged" OnRegistered="pane => panes[pane.Tab.Id] = pane" />
             </main>
             @if (Layout.StatusBarVisible)
             {
@@ -50,6 +44,10 @@
     private IReadOnlyList<MenuItem> menus = MenuBar.Menus;
     private IReadOnlyList<string> menuRecentFiles = [];
 
+    // The native window this web view is in, from the host; tests leave it out.
+    [Parameter]
+    public WindowStart? Window { get; set; }
+
     private DocumentPane? ActivePane => Workspace.ActiveTab is { } tab ? panes.GetValueOrDefault(tab.Id) : null;
 
     private bool IsPreview => ActivePane?.IsPreview ?? false;
@@ -72,9 +70,34 @@
 
     protected override void OnInitialized()
     {
+        if (Window is not null)
+        {
+            Connection.Connect(Window);
+        }
+
         Layout.Changed += OnChanged;
         Workspace.Changed += OnChanged;
         Workspace.InsertAtDrop = (tab, text) => panes.GetValueOrDefault(tab.Id)?.InsertAtDropAsync(text) ?? Task.CompletedTask;
+        Workspace.ReadPlacement = ReadPlacementAsync;
+    }
+
+    // Null for a tab whose pane isn't there, or once the window's web view has gone.
+    private async Task<TabPlacement?> ReadPlacementAsync(Tab tab)
+    {
+        if (panes.GetValueOrDefault(tab.Id) is not { } pane)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await pane.GetPlacementAsync();
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            Logger.LogDebug(exception, "Couldn't read where a tab was for the session.");
+            return null;
+        }
     }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
@@ -157,8 +180,11 @@
             case Core.Keyboard.Commands.ProjectSettings when Workspace.ActiveTab is { IsNote: true } tab:
                 Workspace.ShowProjectSettings(tab);
                 return true;
+            case Core.Keyboard.Commands.NewWindow:
+                Workspace.NewWindow();
+                return true;
             case Core.Keyboard.Commands.Exit:
-                if (await Workspace.ConfirmCloseAsync())
+                if (await Workspace.ConfirmExitAsync())
                 {
                     Commands.Run(request.Command);
                 }
@@ -171,11 +197,16 @@
 
     private async Task<bool> RunTabCommandAsync(CommandRequest request)
     {
-        var tab = request.Arguments is string id ? Workspace.Group.Tabs.FirstOrDefault(candidate => candidate.Id == id) : Workspace.ActiveTab;
+        var tab = request.Arguments is string id ? Workspace.AllTabs.FirstOrDefault(candidate => candidate.Id == id) : Workspace.ActiveTab;
+        if (RunGroupCommand(request.Command))
+        {
+            return true;
+        }
+
         switch (request.Command)
         {
             case Core.Keyboard.Commands.NewTab:
-                Workspace.NewTab();
+                Workspace.NewTab(tab);
                 return true;
             case Core.Keyboard.Commands.ReopenClosedTab:
                 await Workspace.ReopenClosedTabAsync();
@@ -186,12 +217,6 @@
             case Core.Keyboard.Commands.NextRecentTab or Core.Keyboard.Commands.PreviousRecentTab:
                 Workspace.CycleRecent(forward: request.Command == Core.Keyboard.Commands.NextRecentTab);
                 return true;
-            case Core.Keyboard.Commands.CloseUnpinnedTabs:
-                await Workspace.CloseUnpinnedAsync();
-                return true;
-            case Core.Keyboard.Commands.CloseAllTabs:
-                await Workspace.CloseAllAsync();
-                return true;
         }
 
         if (tab is null)
@@ -201,6 +226,12 @@
 
         switch (request.Command)
         {
+            case Core.Keyboard.Commands.CloseUnpinnedTabs:
+                await Workspace.CloseUnpinnedAsync(tab);
+                return true;
+            case Core.Keyboard.Commands.CloseAllTabs:
+                await Workspace.CloseAllAsync(tab);
+                return true;
             case Core.Keyboard.Commands.CloseTab:
                 await Workspace.CloseAsync(tab);
                 return true;
@@ -219,9 +250,51 @@
             case Core.Keyboard.Commands.DuplicateTab:
                 Workspace.Duplicate(tab);
                 return true;
+            case Core.Keyboard.Commands.SplitRight:
+                Workspace.Split(tab, SplitSide.Right);
+                return true;
+            case Core.Keyboard.Commands.SplitLeft:
+                Workspace.Split(tab, SplitSide.Left);
+                return true;
+            case Core.Keyboard.Commands.SplitUp:
+                Workspace.Split(tab, SplitSide.Up);
+                return true;
+            case Core.Keyboard.Commands.SplitDown:
+                Workspace.Split(tab, SplitSide.Down);
+                return true;
+            case Core.Keyboard.Commands.MoveToNewWindow:
+                var placement = panes.GetValueOrDefault(tab.Id) is { } pane ? await pane.GetPlacementAsync() : null;
+                Workspace.MoveToNewWindow(tab, placement);
+                return true;
             default:
                 return false;
         }
+    }
+
+    // Ctrl + 1 to 8, and Ctrl + K then an arrow.
+    private bool RunGroupCommand(string command)
+    {
+        var groupIndex = Core.Keyboard.Commands.FocusGroups.ToList().IndexOf(command);
+        if (groupIndex >= 0)
+        {
+            Workspace.FocusGroup(groupIndex);
+            return true;
+        }
+
+        SplitSide? side = command switch
+        {
+            Core.Keyboard.Commands.FocusGroupLeft => SplitSide.Left,
+            Core.Keyboard.Commands.FocusGroupRight => SplitSide.Right,
+            Core.Keyboard.Commands.FocusGroupAbove => SplitSide.Up,
+            Core.Keyboard.Commands.FocusGroupBelow => SplitSide.Down,
+            _ => null,
+        };
+        if (side is { } neighbor)
+        {
+            Workspace.FocusNeighbor(neighbor);
+        }
+
+        return side is not null;
     }
 
     private Task<EditorState> GetEditorStateAsync() =>
@@ -229,7 +302,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        foreach (var gone in panes.Keys.Where(id => Workspace.Group.Tabs.All(tab => tab.Id != id)).ToList())
+        foreach (var gone in panes.Keys.Where(id => Workspace.AllTabs.All(tab => tab.Id != id)).ToList())
         {
             panes.Remove(gone);
         }
@@ -243,7 +316,7 @@
         shortcutsModule = await JS.InvokeAsync<IJSObjectReference>("import", ShortcutsModulePath);
         shortcutsRegistration = await shortcutsModule.InvokeAsync<IJSObjectReference>(
             "registerApplicationShortcuts", selfReference, Shortcuts.ApplicationBindings());
-        await Workspace.StartAsync(work => InvokeAsync(work));
+        await Workspace.StartAsync(work => InvokeAsync(work), Window?.MovedTab, Window?.Restored);
     }
 
     public async ValueTask DisposeAsync()

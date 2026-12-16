@@ -87,7 +87,7 @@ public sealed class LinkFollowerTests : IAsyncLifetime
 
         Assert.Equal(other, followed!.Tab.Document!.NotePath);
         Assert.Equal("part", followed.Heading);
-        Assert.Equal(1, harness.Workspace.Group.IndexOf(followed.Tab));
+        Assert.Equal(1, harness.Workspace.ActiveGroup.IndexOf(followed.Tab));
         Assert.Null(await links.FollowAsync(from, "other.md"));
         Assert.Empty(shell.Opened);
     }
@@ -101,7 +101,7 @@ public sealed class LinkFollowerTests : IAsyncLifetime
 
         Assert.Equal((from, "part"), (followed!.Tab, followed.Heading));
         Assert.Equal("# Changed", from.Document!.Text.Text);
-        Assert.Single(harness.Workspace.Group.Tabs);
+        Assert.Single(harness.Workspace.ActiveGroup.Tabs);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class LinkFollowerTests : IAsyncLifetime
         Answers.Then("ok");
 
         Assert.Null(await links.FollowAsync(from, "other.md#part"));
-        Assert.Single(harness.Workspace.Group.Tabs);
+        Assert.Single(harness.Workspace.ActiveGroup.Tabs);
     }
 
     [Fact]

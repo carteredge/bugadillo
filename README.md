@@ -12,7 +12,7 @@ The full product specification is [concept.md](concept.md).
 
 ## Status
 
-Early development. The app edits and previews one Markdown note at a time, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Notes can be created, opened, and saved, with recent files, Auto Save, recovery copies after a crash, and a Project Settings page for the note's folder. Tabs, the project explorer, and the other File items come in later tasks. Progress is tracked in [tasks.md](tasks.md).
+Early development. The app edits and previews one Markdown note at a time, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Notes can be created, opened, and saved, with recent files, Auto Save, recovery copies after a crash, and a Project Settings page for the note's folder. Notes open in tabs, split groups, and several windows, which reopen at the next launch. The project explorer and the other File items come in later tasks. Progress is tracked in [tasks.md](tasks.md).
 
 ## Tech Stack
 
@@ -77,11 +77,13 @@ Any setting can be overridden with an environment variable that has the `BUGADIL
 
 The `Saving` section holds the built-in defaults for the saving settings (Auto Save, its delay and maximum interval, saving on focus loss, recovery copies, and line endings), which a user's `settings.yaml` and a project's `project.bdproj` override. It also sets how many recent files are kept (`RecentItemLimit`) and the ranges the settings page accepts for the two times (`ShortestDelayMilliseconds` and so on).
 
+The `Session` section sets whether the open windows reopen at launch by default (`ReopenFiles`, `true`; a user's `settings.yaml` overrides it with `startup.reopenFiles`), how long after a change the session is recorded (`SaveDelayMilliseconds`, 1000), and how often it's recorded while the app runs, to keep cursor and scroll positions (`CaptureIntervalSeconds`, 30).
+
 The `Spelling` section sets how long after typing stops the note is checked again (`CheckDelayMilliseconds`, 500) and how many suggestions the right-click menu shows for a misspelled word (`SuggestionLimit`, 6).
 
 Logs are written to `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\logs\`. The folder name comes from the publisher display name in `Platforms/Windows/Package.appxmanifest` and the `ApplicationId` in `Bugadillo.App.csproj`. Changing either one moves the app's data folder. After changing them, rebuild with `dotnet build --no-incremental`; an incremental build can keep the old values in the generated assembly info.
 
-The app's own files for a user (`settings.yaml`, `state.yaml`, recovery copies, and logs) are in `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\` on Windows; see [docs/file-structure.md](docs/file-structure.md#user-application-data). Delete `settings.yaml` and `state.yaml` to start from the defaults.
+The app's own files for a user (`settings.yaml`, `state.yaml`, `session.json`, recovery copies, and logs) are in `%LOCALAPPDATA%\Carter Edge\com.carteredge.bugadillo\Data\` on Windows; see [docs/file-structure.md](docs/file-structure.md#user-application-data). Delete `settings.yaml` and `state.yaml` to start from the defaults, and `session.json` to start without reopening anything. Testing the app against this folder changes the developer's own session and recovery copies; back the folder up first.
 
 ## Running Tests
 
@@ -113,6 +115,8 @@ npm run coverage
 
 The coverage run prints a summary and writes an HTML report to `src/Bugadillo.UI/Editor/coverage/` (ignored by git). It fails if line, branch, function, or statement coverage drops below 85%. It covers the editor's modules and the hand-written scripts in `src/Bugadillo.UI/wwwroot/` (menus, focus, shortcuts, file-drop handling, preview links, and the tab strip), but not the generated `editor.js`. `dotnet test` doesn't run these tests, so run both before submitting a change to the UI.
 
+On Windows, run them from a path whose drive letter is uppercase (`C:\...`). From a lowercase one (`c:\...`, which some editors' terminals open in), Vitest loads itself twice and every test file fails with "Vitest failed to find the current suite".
+
 Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test/helpers.js` creates editors and a stand-in for the C# object (`fakeDotnet`) whose methods return canned results. jsdom has no layout engine: CodeMirror can't turn screen coordinates into text positions there, so tests that need pointer positions stub the view's `posAtCoords`, `coordsAtPos`, or `lineBlockAtHeight`. Visual behavior, such as how the find bar looks, still needs a manual check in the app.
 
 ## File Structure
@@ -131,18 +135,26 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   ├── Documents/              Open notes: NoteDocument (a note's text, file, Auto Save, recovery copies,
 │   │   │                           outside changes, and settings), SharedText (the central copy every editor syncs
 │   │   │                           with), ChangeSetJson, and OpenNotes (one shared note per file, for every window)
-│   │   ├── Files/                  File helpers: line endings, text files, titles, recent files, recovery copies,
+│   │   ├── Files/                  File helpers: line endings, text files, titles, recent files, recovery copies
+│   │   │                           (RecoveryStore, and RecoveryList for the recovery tab),
 │   │   │                           dropped-file links, and following links (NoteLinks, LinkFollower, LocalImages)
-│   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting, the window,
-│   │   │                           file dialogs, file watching, dropped files, and opening links with Windows)
+│   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting, the window and
+│   │   │                           where it is, opening windows, file dialogs, file watching, dropped files, and
+│   │   │                           opening links with Windows), and WindowConnection, which ties a web view's services
+│   │   │                           to its window
 │   │   ├── Keyboard/               The shortcut registry and application commands
 │   │   ├── Logging/                File logging and unhandled-exception logging
 │   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and the text
 │   │   │                           operations: footnotes, comments, sort, clear formatting, quotes, and tables
 │   │   ├── Menus/                  Menu and toolbar definitions, keyboard navigation, and command availability
 │   │   ├── Search/                 Find and replace rules, such as preserving case
-│   │   ├── Tabs/                   A window's tabs (Workspace, TabGroup, Tab): opening, closing, switching, pinning,
-│   │   │                           duplicating, and the window-wide file commands
+│   │   ├── Sessions/               Session restore: the saved windows and tabs (SavedSession), session.json
+│   │   │                           (SessionFile), recording it (SessionRecorder), and reopening it (SessionRestore)
+│   │   ├── Tabs/                   A window's tab groups and tabs (Workspace, GroupLayout, TabGroup, Tab): opening,
+│   │   │                           closing, switching, pinning, duplicating, splitting, moving, and the window-wide
+│   │   │                           file commands, and recording and reopening a window for the session
+│   │   │                           (WorkspaceSession.cs); OpenWindows (every window's Workspace) and MovedTab (a tab
+│   │   │                           on its way to a new window)
 │   │   ├── Spelling/               Spellcheck: which words are checked (SpellingScanner), the checker (SpellChecker),
 │   │   │                           added-word lists, a note's own setting in its front matter, and the bundled
 │   │   │                           Hunspell dictionaries with their licenses (Dictionaries/)
@@ -166,22 +178,29 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   ├── ContextMenu.razor       A right-click menu, drawn with MenuList.razor
 │   │   ├── ToolbarButtons.razor    The toolbar's center buttons, with TablePicker.razor (table size grid)
 │   │   ├── DialogHost.razor        Shows the dialog requested through DialogService
-│   │   ├── TabStrip.razor          The tab strip and the tab menu
+│   │   ├── GroupArea.razor         The tab groups: each group's strip and panes, the dividers, and dropping dragged tabs
+│   │   ├── TabStrip.razor          One group's tab strip and the tab menu
 │   │   ├── DocumentPane.razor      One tab's content: a note with its edit/preview modes and zoom, the new-tab page
-│   │   │                           (NewTabPage.razor), or the Project Settings page
+│   │   │                           (NewTabPage.razor), the recovery tab (RecoveryPage.razor), or the Project Settings page
+│   │   ├── StartPage.razor         The centered layout the new-tab page and the recovery tab share
+│   │   ├── FileList.razor          A list of files with a ✕ on each (recent files, recovery copies)
 │   │   ├── ProjectSettingsPage.razor The settings page for the note's project file
 │   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor and the C# methods its JavaScript calls
 │   │   ├── Icon.razor              An icon from wwwroot/icons, drawn in the text color
 │   │   └── wwwroot/                Static assets served to the web view: the generated editor.js; shortcuts.js,
-│   │                               menus.js, focus.js, layout.js, preview.js (links in the preview), and tabs.js (the tab strip), which
-│   │                               aren't bundled; and icons/ (Lucide icons and
-│   │                               their license)
+│   │                               menus.js, focus.js (dialog focus), layout.js, preview.js (links in the preview, and
+│   │                               its scroll position), and tabs.js (tab strips, dragging tabs and dividers, focus
+│   │                               moving between panes), which aren't bundled; and icons/ (Lucide icons and their
+│   │                               license)
 │   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
 │       ├── Environment/            Environment settings files
-│       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting, the
-│       │                           window, file watching, dropped files), plus the Windows shell launcher and the
-│       │                           server for local images in the preview
-│       ├── Platforms/Windows/      Windows entry point, WebView2 settings, and the open and save dialogs
+│       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting,
+│       │                           AppWindows (creating windows, and reopening the session's), each window's host and
+│       │                           dropped files, file watching), plus the Windows shell launcher and the server for
+│       │                           local images
+│       ├── Platforms/Windows/      Windows entry point, WebView2 settings, the open and save dialogs, and
+│       │                           NativeWindows (window placement, virtual desktops, the end of the Windows session,
+│       │                           and restart registration)
 │       ├── Resources/              App icon and splash screen
 │       └── wwwroot/                Host page (index.html) and global CSS, including the color variables
 ├── tests/

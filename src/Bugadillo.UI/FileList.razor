@@ -1,0 +1,36 @@
+<ul class="start-page-list">
+    @foreach (var entry in Entries)
+    {
+        <li class="file-list-item" @key="entry.Key">
+            <button type="button" class="start-page-link" title="@entry.Tooltip" @onclick="() => OnChoose.InvokeAsync(entry)">
+                <span class="file-list-name">@entry.Name</span>
+                @if (entry.Time is not null)
+                {
+                    <span class="file-list-time">@entry.Time</span>
+                }
+                @if (entry.Folder is not null)
+                {
+                    <span class="file-list-folder"><bdi>@entry.Folder</bdi></span>
+                }
+            </button>
+            <button type="button" class="file-list-remove" aria-label="@RemoveLabel @entry.Name" title="@RemoveLabel"
+                    @onclick="() => OnRemove.InvokeAsync(entry)">
+                <Icon Name="x" Class="file-list-remove-icon" />
+            </button>
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<FileListEntry> Entries { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string RemoveLabel { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<FileListEntry> OnChoose { get; set; }
+
+    [Parameter]
+    public EventCallback<FileListEntry> OnRemove { get; set; }
+}

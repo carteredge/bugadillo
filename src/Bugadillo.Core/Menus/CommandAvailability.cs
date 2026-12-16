@@ -20,7 +20,8 @@ public sealed record FileStatus(bool IsReadOnly, bool AutoSave)
 
 // IsOtherPage: the active tab shows a page other than a note (the new-tab page or Project Settings).
 // Spellcheck: whether the note is checked, by its own setting or the project's.
-public sealed record EditorState(bool IsPreview, bool CanUndo, bool CanRedo, bool CanComment, bool CanUncomment, bool WordWrap, bool IsInList = false, bool IsOtherPage = false, bool Spellcheck = false)
+// CanSplit: false for Project Settings, which is one tab per project.
+public sealed record EditorState(bool IsPreview, bool CanUndo, bool CanRedo, bool CanComment, bool CanUncomment, bool WordWrap, bool IsInList = false, bool IsOtherPage = false, bool Spellcheck = false, bool CanSplit = true)
 {
     public static EditorState Unavailable { get; } = new(IsPreview: false, CanUndo: false, CanRedo: false, CanComment: false, CanUncomment: false, WordWrap: true);
 
@@ -58,6 +59,7 @@ public static class CommandAvailability
             Commands.ToggleSpellcheck => new(!editor.IsOtherPage, editor.Spellcheck),
             Commands.ToggleStatusBar => new(true, layout.StatusBarVisible),
             Commands.ToggleAutoSave => new(true, file.AutoSave),
+            _ when ContextMenus.SplitCommands.Contains(command) => new(editor.CanSplit),
             Commands.Save or Commands.SaveAs or Commands.ProjectSettings when editor.IsOtherPage => new(false),
             Commands.Save => new(!file.IsReadOnly, Reason: file.IsReadOnly ? FileStatus.ReadOnlyReason : null),
             _ when TextCommands.Contains(command) && (editor.IsPreview || editor.IsOtherPage) => new(false),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captureFocus, focusFirst } from "../../wwwroot/focus.js";
+import { captureFocus, focusFirst, holdFocus } from "../../wwwroot/focus.js";
 import { keepOnOneLine } from "../../wwwroot/layout.js";
 import { registerApplicationShortcuts } from "../../wwwroot/shortcuts.js";
 import "../../wwwroot/bugadillo.js";
@@ -30,6 +30,55 @@ describe("captureFocus", () => {
         captureFocus().restore();
 
         expect(document.activeElement).toBe(document.body);
+    });
+});
+
+describe("holdFocus", () => {
+    function setUp() {
+        const behind = document.createElement("textarea");
+        const dialog = document.createElement("div");
+        dialog.innerHTML = `<button class="ok">OK</button><button class="cancel">Cancel</button>`;
+        document.body.append(behind, dialog);
+        return { behind, dialog, ok: dialog.querySelector(".ok"), cancel: dialog.querySelector(".cancel") };
+    }
+
+    it("gives focus back to the dialog, and remembers what took it for when the dialog closes", () => {
+        const { behind, dialog, ok, cancel } = setUp();
+        const captured = captureFocus();
+        ok.focus();
+        const held = holdFocus(dialog, captured);
+
+        cancel.focus();
+        behind.focus();
+        expect(document.activeElement).toBe(cancel);
+
+        held.dispose();
+        captured.restore();
+        expect(document.activeElement).toBe(behind);
+    });
+
+    it("lets focus go once released, and works without a capture", () => {
+        const { behind, dialog, ok } = setUp();
+        ok.focus();
+        const held = holdFocus(dialog, null);
+
+        behind.focus();
+        expect(document.activeElement).toBe(ok);
+
+        held.dispose();
+        behind.focus();
+        expect(document.activeElement).toBe(behind);
+    });
+
+    it("leaves focus where it lands when nothing in the dialog had it", () => {
+        const { behind, dialog } = setUp();
+        holdFocus(dialog, captureFocus()).dispose();
+        const held = holdFocus(dialog);
+
+        behind.focus();
+
+        expect(document.activeElement).toBe(behind);
+        held.dispose();
     });
 });
 
@@ -113,6 +162,47 @@ describe("registerApplicationShortcuts", () => {
 
         expect(dotnet.invokeMethodAsync.mock.calls).toEqual([["ControlReleased"]]);
     });
+    it("runs a chord's command on the key after its prefix, with or without Ctrl still held", () => {
+        const ctrlK = { key: "k", control: true, shift: false, alt: false };
+        const chords = [
+            ...bindings,
+            { command: "focusGroupLeft", key: "ArrowLeft", control: false, shift: false, alt: false, prefix: ctrlK },
+            { command: "focusGroupLeft", key: "ArrowLeft", control: true, shift: false, alt: false, prefix: ctrlK },
+            { command: "other", key: "ArrowLeft", control: false, shift: false, alt: false, prefix: { ...ctrlK, key: "j" } },
+        ];
+        const dotnet = fakeDotnet();
+        const registration = registerApplicationShortcuts(dotnet, chords);
+
+        const prefix = key(document.body, "k", { ctrlKey: true });
+        key(document.body, "Control", { ctrlKey: true });
+        const arrow = key(document.body, "ArrowLeft", { ctrlKey: true });
+        key(document.body, "k", { ctrlKey: true });
+        key(document.body, "ArrowLeft");
+
+        expect(prefix.defaultPrevented).toBe(true);
+        expect(arrow.defaultPrevented).toBe(true);
+        expect(dotnet.invokeMethodAsync.mock.calls).toEqual([["RunCommand", "focusGroupLeft"], ["RunCommand", "focusGroupLeft"]]);
+        registration.dispose();
+    });
+
+    it("lets the key after a prefix through when no chord uses it, and an arrow alone runs nothing", () => {
+        const chords = [
+            ...bindings,
+            { command: "focusGroupLeft", key: "ArrowLeft", control: false, shift: false, alt: false, prefix: { key: "k", control: true, shift: false, alt: false } },
+        ];
+        const dotnet = fakeDotnet();
+        const registration = registerApplicationShortcuts(dotnet, chords);
+
+        key(document.body, "k", { ctrlKey: true });
+        const other = key(document.body, "x");
+        const arrow = key(document.body, "ArrowLeft");
+
+        expect(other.defaultPrevented).toBe(false);
+        expect(arrow.defaultPrevented).toBe(false);
+        expect(dotnet.invokeMethodAsync).not.toHaveBeenCalled();
+        registration.dispose();
+    });
+
     it("ignores Shift for symbols, whose character already reflects it", () => {
         const dotnet = fakeDotnet();
         const registration = registerApplicationShortcuts(dotnet, bindings);

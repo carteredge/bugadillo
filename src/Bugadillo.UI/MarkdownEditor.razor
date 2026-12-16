@@ -39,6 +39,10 @@
     [Parameter]
     public TableCellSeparator TableCellSeparator { get; set; } = TableCellSeparator.Space;
 
+    // Where the editor starts, for a tab moved from another window.
+    [Parameter]
+    public TabPlacement? StartPlacement { get; set; }
+
     // Set once the editor exists in the page, so callers can wait for it (for example, to show a heading).
     public bool IsReady => editor is not null;
 
@@ -90,6 +94,9 @@
 
     public async Task<EditorSnapshot?> SnapshotAsync() =>
         editor is null ? null : await editor.InvokeAsync<EditorSnapshot>("snapshot");
+
+    public async Task<EditorPlacement?> GetPlacementAsync() =>
+        editor is null ? null : await editor.InvokeAsync<EditorPlacement>("placement");
 
     public async Task<string> GetTextAsync() =>
         editor is null ? Note.Text.Text : await editor.InvokeAsync<string>("getText");
@@ -322,6 +329,7 @@
             spellcheckDelay = SpellingConfiguration.CheckDelayMilliseconds,
             clientId = Tab.Id,
             version = Note.Text.Version,
+            placement = StartPlacement is { } start ? new EditorPlacement(start.Anchor, start.Head, start.Top) : null,
         };
         editor = await module.InvokeAsync<IJSObjectReference>("createEditor", container, Note.Text.Text, selfReference, options);
         await OnReady.InvokeAsync();
@@ -352,4 +360,7 @@
 
         selfReference?.Dispose();
     }
+
+    // The selection, and the document position at the top of the view.
+    public sealed record EditorPlacement(int Anchor, int Head, int Top);
 }

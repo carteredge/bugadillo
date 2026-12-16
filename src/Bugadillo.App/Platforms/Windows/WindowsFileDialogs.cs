@@ -5,8 +5,8 @@ using Bugadillo.Core.Hosting;
 namespace Bugadillo.App.Platforms.Windows;
 
 // The Windows open and save dialogs, through comdlg32, because WinRT's pickers can't show named filters such as
-// "Markdown (*.md, *.markdown)".
-public sealed class WindowsFileDialogs(MauiWindowHost window) : ISystemFileDialogs
+// "Markdown (*.md, *.markdown)". A dialog belongs to the active window, the one whose command opened it.
+public sealed class WindowsFileDialogs(AppWindows windows) : ISystemFileDialogs
 {
     private const string Filter = "Markdown (*.md, *.markdown)\0*.md;*.markdown\0Text (*.txt)\0*.txt\0All Files (*.*)\0*.*\0\0";
     private const string DefaultExtension = "md";
@@ -36,7 +36,7 @@ public sealed class WindowsFileDialogs(MauiWindowHost window) : ISystemFileDialo
             var options = new OpenFileName
             {
                 StructSize = Marshal.SizeOf<OpenFileName>(),
-                Owner = window.Handle,
+                Owner = windows.ActiveHandle,
                 Filter = filter,
                 FilterIndex = 1,
                 File = buffer,

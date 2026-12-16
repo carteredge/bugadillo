@@ -175,18 +175,21 @@ public sealed class DialogHostTests : UiTestContext
     }
 
     [Fact]
-    public async Task Focus_MovesIntoTheDialogAndBackAfterwards()
+    public async Task Focus_MovesIntoTheDialog_StaysThere_AndGoesBackAfterwards()
     {
         var host = Render<DialogHost>();
         var answer = await ShowAsync(host, Question);
         host.WaitForAssertion(() => host.Find(".dialog"));
+        host.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "holdFocus"));
 
         await host.InvokeAsync(Dialogs.Cancel);
         await answer;
 
         host.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "restore"));
-        Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "captureFocus");
-        Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "focusFirst");
+        var order = JSInterop.Invocations.Select(invocation => invocation.Identifier).ToList();
+        Assert.True(order.IndexOf("captureFocus") < order.IndexOf("focusFirst"));
+        Assert.True(order.IndexOf("focusFirst") < order.IndexOf("holdFocus"));
+        Assert.True(order.IndexOf("dispose") < order.IndexOf("restore"));
     }
 
     [Fact]

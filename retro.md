@@ -2,6 +2,119 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Session restore
+
+**Done:**
+- **The engineer chose:**
+  - "Reopen files on start" on by default, changed only in `settings.yaml` for now.
+  - Closing a window drops it from the session unless it's the last.
+  - Exit still asks about unsaved notes.
+  - Windows ending the session closes without asking and recovers at the next launch.
+  - Everything comes back, down to cursor and scroll.
+  - Missing files are listed in "Some Files Couldn't Be Reopened".
+  - After a crash, unsaved changes come back in their tabs.
+  - Windows relaunches the app only after a restart.
+- **Built:**
+  - `Bugadillo.Core/Sessions` (`SavedSession`, `SessionFile` for `session.json`, `SessionRecorder`, `SessionRestore`).
+  - Capturing and rebuilding a window (`WorkspaceSession.cs`).
+  - The host's side: window placement, virtual desktops, `WM_QUERYENDSESSION`, and restart registration (`NativeWindows`, `MauiWindowHost`, `AppWindows`).
+  - Hidden tabs keep their scroll position (`editor.js`, `preview.js`, `DocumentPane`).
+- **Also fixed:** an open dialog now keeps focus (`holdFocus`).
+- **Tests:** 993 Core, 177 component, and 300 JavaScript, all passing. The new Core and changed Razor files are at 100% line coverage; Core overall is 99.5% line, 96.7% branch, and JavaScript 100% line, 99.4% branch.
+- **Checked in the app** with scratch notes, after backing up the user data folder and restoring it afterwards (verified by hash):
+  - A split window and a second window were killed with unsaved changes, and both came back where they were, with the changes in place and an untitled note in the second window. Only the engineer's older copy was left in the recovery tab, which was added at the end of the active group and active.
+  - Sending `WM_QUERYENDSESSION` right after typing wrote the copy and the session at once. The window then closed without asking, and the text came back after a relaunch.
+  - Closing the second window normally dropped it from the session.
+  - Exit with Don't Save kept the session with saved files only. The window came back maximized and un-maximized to its old bounds.
+  - Bounds moved off every screen came back at the main screen's top left.
+  - A renamed note was reported as missing.
+  - A long note scrolled to line 107 and then hidden behind another tab came back at line 107 when shown.
+  - With `startup.reopenFiles: false`, nothing reopened.
+  - The restart registration read back as flags 7 (no crash, hang, or update relaunch).
+  - Virtual desktops weren't tested: the desktop ID is recorded, but moving a window back needs a second desktop, which I didn't create on the engineer's machine.
+
+**Went wrong:**
+- The first launch crashed: `AppWindows` depended on `SessionRecorder`, which depends (through `OpenNotes` and the file dialogs) on `AppWindows`. No test builds the app's service container, so only a launch showed it. `AppWindows` now raises `SessionEnding`, and `App` passes it to the recorder.
+- In the app check, the restored editors finished loading after the missing-files message opened and took focus from it, so Enter went into a note behind the message. It was fixed generally, since any dialog could meet it, and the message now also comes after the recovery tab is added.
+- `session.json` was written with CRLF, because System.Text.Json indents with the system's line ending; that also meant a session read back looked changed. `NewLine = "\n"` fixed both.
+- My line-ending checks with `grep $'\r$'` in Git Bash counted LF files as CRLF, and one of my earlier edits had left `OpenNotes.cs` with mixed endings. I now count endings with Python, and my edit script keeps each file's dominant ending.
+- Some scripted input missed: Ctrl+O isn't bound on the new-tab page, so the second window got an untitled note instead of the file, and one click landed in the wrong pane. Neither changed anything outside the scratch notes.
+
+**To change:**
+- After adding a service or a dependency to one, launch the app before anything else; tests don't build the real container.
+- Check focus whenever something can open a dialog during startup.
+- Count line endings with a tool known to report CR, not Git Bash's grep.
+
+## Recovery tab (from the multiple-windows review)
+
+**Done:**
+- **Reported by the engineer:** after closing with three unsaved tabs, only one was restored. Startup offered only the newest recovery copy (a task 10 decision that didn't fit once tabs made several unsaved notes usual); the others were still on disk.
+- **The engineer chose:** a recovery tab like the new-tab page's recent files, with Restore All; closing it asks to remove or keep the copies, or cancel; a ✕ per copy that discards without asking; the tab closing itself when empty; closing the window or Exit keeping copies silently; opening a listed file keeping its copy, with an alert on saving in both directions (Save, Save As, or cancel); a copy of an already-open file restoring as an untitled note.
+- **Built:**
+  - `RecoveryList` (the copies found at start, in `OpenNotes`), `RecoveryStore.AllAsync`, and unique recovery IDs per opening, so copies of one file can't overwrite each other.
+  - The recovery tab (`TabKind.Recovery`, `RecoveryPage`), and the two save alerts in `NoteDocument`.
+  - The new-tab page's layout and recent-file list moved into `StartPage` and `FileList`, which the recovery tab shares.
+- **Tests:** 948 Core and 173 component, all passing. Checked in the app with scratch notes: three unsaved tabs (one a saved file) killed and relaunched were all listed; the save alert showed for a file opened while its copy was listed, and cancelling left the file unchanged; restoring that copy while the file was open gave a separate tab; closing the tab asked, and Keep for Next Time listed the copies again after a restart; Restore All opened all four in order and closed the tab.
+
+**Went wrong:**
+- My first version settled the recovery list whenever any tab closed, so closing an ordinary tab would have emptied it. A test caught it before the app check.
+- In the links dialog the focus starts on the first link, so Enter picks it whatever the default says. I had put Remove Them first; the app check showed it, and Keep for Next Time now comes first.
+- To keep the engineer's two real recovery copies out of the app check, I moved them aside, but the destination folder didn't exist, so the first file was renamed to the folder's name. I had copied them to a backup first, put the file back, checked all four against the backup, and returned them unchanged after the check.
+- Found while checking: after File > Open File, the tab that had focus before the system dialog sometimes became active again, instead of the opened file's tab. It wasn't new to this change. Fixed at the engineer's request: when the dialog closes, focus returns to the old pane from outside the page, and that pane's `focusin` activated it after the new tab opened. Focus is now followed in `tabs.js`, which ignores focus with no `relatedTarget`; clicks still activate through `mousedown`. Checked in the app by opening four files in turn.
+- The engineer found the first closing prompt's title unclear. It's now their wording, "What do you want to do with recovered files?", with Delete Them in place of Remove Them.
+- Vitest failed every file with "failed to find the current suite" when run from the session's `c:\` (lowercase) working directory; run from `C:\` it passes. The lowercase drive letter makes it load `vitest` twice.
+
+**To change:**
+- When a feature goes from one item to many (one note to many tabs), recheck decisions made for one item.
+- Create the destination folder before moving files into it, and back up first.
+- In a links dialog, put the safe or default choice first.
+- Run the JS tests from a path with an uppercase drive letter.
+
+## Multiple windows (stage 3 of the tabs plan)
+
+**Done:**
+- **The engineer chose:** session restore as its own task (added to tasks.md after this one); Move to New Window disabled for a window's only tab; a new window the size of the one it came from, offset down and right; a moved tab keeping its cursor, scroll, mode, and pin.
+- **Built:**
+  - New Window (Ctrl + Shift + N, File > New Window) and Move to New Window (the tab menu).
+  - Exit asking once about every window's unsaved notes, and closing one window asking only about notes no other window shows.
+  - Per-window host services: `AppWindows` creates each window with its own `MauiWindowHost` and `WebViewFileDrops`, passed to the window's `Shell` as `WindowStart`; `WindowConnection` is the scoped `IWindowHost` and `IFileDrops` the services see. `OpenWindows` lists every window's `Workspace`.
+  - Notes follow the window they were last shown in (`NoteDocument.UseWindow`), and move to another window when the one they used closes.
+  - Editor placement (`placement` in `editor.js`, `TabPlacement`) and preview scroll helpers, for the moved tab.
+  - One environment value: `Editor:NewWindowOffsetPixels`.
+- **Tests:** 930 Core, 169 component, and 293 JavaScript (100% of lines), all passing. Checked in the app: Move to New Window (the new window's place and size, the unsaved text, the cursor), Ctrl + Shift + N, Exit listing a note from another window, closing one window asking about its note while the app stays open, and Exit afterwards quitting without asking.
+
+**Went wrong:**
+- The in-app check found that closing a window didn't release its workspace, so Exit still asked about a note from the closed window. I had relied on disconnecting the web view's handler to end its services. Fixed by having the window host raise `Closed` and the workspace release its notes then; the same check passed afterwards.
+- A scripted insert into two test files didn't match their CRLF line endings, so it changed one file and failed on the other, and my follow-up edit then doubled a `using`. Caught when the test count didn't match; fixed.
+
+**To change:**
+- Don't rely on framework teardown for app state; end it from an event the app controls.
+- Check a file's line endings before inserting text into it with a script.
+
+## Split tab groups (stage 2 of the tabs plan)
+
+**Done:**
+- **The engineer chose:** dropping tabs on strips, group middles, and group edges; groups closing when empty; draggable dividers that even out on a double click; opening a note in the active group even when another group shows it; Ctrl + \, Ctrl + 1 to 8, and Ctrl + K then an arrow; splitting a new-tab page into another one, and not splitting Project Settings; only the active group's tab underlined; a Split submenu under View.
+- **Built:**
+  - `GroupLayout` (the tree of rows and columns), and `Workspace` with many groups, an active group, splitting, moving between groups, focusing groups, and resizing.
+  - `GroupArea`, which places every strip, pane, and divider absolutely, so a tab's pane never moves in the page.
+  - `tabs.js` split into `registerTabStrip` (wheel, scrolling to the active tab, double click) and `registerGroupArea` (dragging tabs and dividers).
+  - Chorded shortcuts (`Shortcut.Prefix`) in `Shortcuts` and `shortcuts.js`.
+  - Two environment values: `Editor:MinimumGroupSizePixels` and `Editor:GroupDropEdgeFraction`.
+  - The tab menu's Duplicate and Split items are disabled per tab without the "Not available yet" tooltip, which had been shown on Duplicate for non-note tabs.
+- **Tests:** 917 Core, 165 component, and 291 JavaScript (100% of lines), all passing. Checked in the app: Ctrl + \ splitting, typing showing in both groups, dragging a divider, dropping a tab on a group's bottom edge (with the shaded half), the emptied group closing, double-clicking a divider, Ctrl + K then Up, and the unsaved-changes list on closing.
+
+**Went wrong:**
+- Several of my test expectations were wrong at first (group order after nested splits, sizes after evening out, a ghost's offset). The code was right each time; I had worked the numbers out too quickly.
+- I first wrote a fallback in `GroupLayout.Neighbor` (the group sharing the most edge) that no layout can reach, and removed it once a test showed it couldn't be covered.
+- My first scripted tab drag started on empty strip space, because the tab had moved when I resized the groups.
+- The dividers used `col-resize` and `row-resize`, which Windows draws as a barred cursor that doesn't read as resizing; the engineer asked for the double-headed arrow. Review fixes also added middle-click to close a tab (not a pinned one, as the engineer chose).
+
+**To change:**
+- Work out expected layout numbers on paper before writing them into a test.
+- Re-read positions from a fresh screenshot before each scripted drag.
+- Pick cursors by how they look on Windows, not by their CSS names.
+
 ## Task 12, stage 1: tabs in one window
 
 Accepted by the engineer, who checked off task 12 after stage 1. Stages 2 (split groups) and 3 (multiple windows) became their own tasks in tasks.md.

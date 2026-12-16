@@ -1,0 +1,13 @@
+<section class="start-page" aria-label="@Label">
+    <div class="start-page-content">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

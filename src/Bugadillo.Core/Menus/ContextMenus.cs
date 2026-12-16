@@ -53,9 +53,9 @@ public static class ContextMenus
     ];
 
     // A tab's menu, from concept.md, with Close Unpinned (design.md). Each item carries the tab's ID. Select All Tabs
-    // waits for tab grouping; the splits and Move to New Window are placeholders until their stages of task 12.
-    public static MenuItem Tab(string tabId, bool isPinned, bool isNote) => MenuItem.Submenu("Tab",
-        MenuItem.Action("New &Tab", Commands.NewTab),
+    // waits for tab grouping. Which items apply to a tab is decided by IsTabItemEnabled.
+    public static MenuItem Tab(string tabId, bool isPinned) => MenuItem.Submenu("Tab",
+        MenuItem.Action("New &Tab", Commands.NewTab, argument: tabId),
         MenuItem.Separator,
         MenuItem.Action("Close &All Tabs", Commands.CloseAllTabs, argument: tabId),
         MenuItem.Action("Close &Other Tabs", Commands.CloseOtherTabs, argument: tabId),
@@ -64,15 +64,29 @@ public static class ContextMenus
         MenuItem.Action("Close U&npinned", Commands.CloseUnpinnedTabs, argument: tabId),
         MenuItem.Separator,
         isPinned ? MenuItem.Action("Un&pin Tab", Commands.UnpinTab, argument: tabId) : MenuItem.Action("&Pin Tab", Commands.PinTab, argument: tabId),
-        MenuItem.Action("Dupli&cate Tab", isNote ? Commands.DuplicateTab : null, argument: tabId),
+        MenuItem.Action("Dupli&cate Tab", Commands.DuplicateTab, argument: tabId),
         MenuItem.Action("&Select All Tabs"),
         MenuItem.Separator,
-        MenuItem.Action("Split Ri&ght"),
-        MenuItem.Action("Split Le&ft"),
-        MenuItem.Action("Split &Up"),
-        MenuItem.Action("Split &Down"),
+        MenuItem.Action("Split Ri&ght", Commands.SplitRight, argument: tabId),
+        MenuItem.Action("Split Le&ft", Commands.SplitLeft, argument: tabId),
+        MenuItem.Action("Split &Up", Commands.SplitUp, argument: tabId),
+        MenuItem.Action("Split &Down", Commands.SplitDown, argument: tabId),
         MenuItem.Separator,
-        MenuItem.Action("Move to New &Window"));
+        MenuItem.Action("Move to New &Window", Commands.MoveToNewWindow, argument: tabId));
+
+    public static readonly IReadOnlySet<string> SplitCommands =
+        new HashSet<string> { Commands.SplitRight, Commands.SplitLeft, Commands.SplitUp, Commands.SplitDown };
+
+    // Duplicate is for notes only, Project Settings, one tab per project, can't be split or moved, and a window's
+    // only tab can't move to a new window.
+    public static bool IsTabItemEnabled(MenuItem item, TabMenuState tab) => item.Command switch
+    {
+        null => false,
+        Commands.DuplicateTab => tab.IsNote,
+        Commands.MoveToNewWindow => tab.CanMoveToNewWindow,
+        { } command when SplitCommands.Contains(command) => tab.CanSplit,
+        _ => true,
+    };
 
     private static MenuItem Sort { get; } = MenuItem.Submenu("&Sort",
         MenuItem.Action("&A-Z", Commands.SortAscending),
@@ -87,3 +101,6 @@ public static class ContextMenus
             MenuItem.Action("&Z-A", Commands.SortListDeepDescending)),
         MenuItem.Action("&Custom Sort...", Commands.SortListCustom));
 }
+
+// What the tab menu needs to know about the tab it's for.
+public sealed record TabMenuState(bool IsNote, bool CanSplit, bool CanMoveToNewWindow);

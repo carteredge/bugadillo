@@ -3,6 +3,7 @@ using Bugadillo.Core.Markdown;
 using Bugadillo.Core.Menus;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Tabs;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bugadillo.UI.Tests;
@@ -39,7 +40,7 @@ public sealed class DocumentPaneTests : UiTestContext
     }
 
     private IRenderedComponent<DocumentPane> RenderPane(Tab shown, bool isActive = true) =>
-        Render<DocumentPane>(parameters => parameters.Add(pane => pane.Tab, shown).Add(pane => pane.IsActive, isActive));
+        Render<DocumentPane>(parameters => parameters.Add(pane => pane.Tab, shown).Add(pane => pane.IsVisible, isActive).Add(pane => pane.IsActive, isActive));
 
     private ProjectSettingsEditor SettingsEditor() => new(Note, Dialogs, OpenNotes, NullLogger.Instance);
 
@@ -52,11 +53,24 @@ public sealed class DocumentPaneTests : UiTestContext
     }
 
     [Fact]
+    public async Task TheRecoveryTab_ShowsItsPage_WithNothingToEdit()
+    {
+        var folder = Services.GetRequiredService<UserData>().RecoveryFolder;
+        await new Core.Files.RecoveryStore(folder).WriteAsync(Core.Files.RecoveryKey.For(null), "lost work", Clock.Now);
+        await StartWorkspaceAsync();
+
+        var pane = RenderPane(Workspace.ActiveTab!);
+
+        Assert.NotNull(pane.Find(".start-page[aria-label=Recovery]"));
+        Assert.True((await pane.InvokeAsync(pane.Instance.GetEditorStateAsync)).IsOtherPage);
+    }
+
+    [Fact]
     public async Task OtherPages_ShowTheNewTabPageOrProjectSettings_WithNothingToEdit()
     {
         await StartWorkspaceAsync();
         var newTab = RenderPane(Workspace.ActiveTab!);
-        Assert.NotNull(newTab.Find(".new-tab-page"));
+        Assert.NotNull(newTab.Find(".start-page"));
         Assert.True((await newTab.InvokeAsync(newTab.Instance.GetEditorStateAsync)).IsOtherPage);
 
         tab = await OpenNoteTabAsync("note.md", NoteText);
@@ -70,7 +84,7 @@ public sealed class DocumentPaneTests : UiTestContext
         Assert.Empty(AppliedEdits());
 
         settings.Find(".settings-close").Click();
-        Assert.DoesNotContain(Workspace.Group.Tabs, open => open.Kind == TabKind.ProjectSettings);
+        Assert.DoesNotContain(Workspace.ActiveGroup.Tabs, open => open.Kind == TabKind.ProjectSettings);
     }
 
     [Fact]
@@ -226,5 +240,58 @@ public sealed class DocumentPaneTests : UiTestContext
 
         Assert.Empty(pane.FindAll(".note-notice"));
         Assert.Empty(AppliedEdits());
+    }
+
+    [Fact]
+    public async Task AMovedTab_StartsAtItsPlacement_InTheSameMode()
+    {
+        tab = await OpenNoteTabAsync("note.md", NoteText);
+        tab.StartPlacement = new TabPlacement(Anchor: 3, Head: 5, Top: 2, IsPreview: true, PreviewScrollTop: 40);
+
+        var pane = RenderPane(tab);
+
+        Assert.True(pane.Instance.IsPreview);
+        Assert.NotNull(pane.Find(".preview h1"));
+        Assert.Null(tab.StartPlacement);
+        var create = Assert.Single(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor");
+        var options = create.Arguments[3]!;
+        Assert.Equal(new MarkdownEditor.EditorPlacement(3, 5, 2), options.GetType().GetProperty("placement")!.GetValue(options));
+        pane.WaitForAssertion(() =>
+        {
+            var scroll = Assert.Single(previewModule.Invocations, invocation => invocation.Identifier == "scrollTo");
+            Assert.Equal(40d, scroll.Arguments[1]);
+        });
+    }
+
+    [Fact]
+    public async Task ATabReopenedBehindAnother_ScrollsItsPreviewOnceShown_AndReportsThatPlaceUntilThen()
+    {
+        editorObject.Setup<MarkdownEditor.EditorPlacement>("placement").SetResult(new MarkdownEditor.EditorPlacement(3, 5, 2));
+        tab = await OpenNoteTabAsync("note.md", NoteText);
+        tab.StartPlacement = new TabPlacement(Anchor: 3, Head: 5, Top: 2, IsPreview: true, PreviewScrollTop: 40);
+
+        var pane = RenderPane(tab, isActive: false);
+
+        Assert.DoesNotContain(previewModule.Invocations, invocation => invocation.Identifier == "scrollTo");
+        Assert.Equal(new TabPlacement(3, 5, 2, IsPreview: true, 40), await pane.InvokeAsync(pane.Instance.GetPlacementAsync));
+        pane.Render(parameters => parameters.Add(shown => shown.IsVisible, true).Add(shown => shown.IsActive, true));
+        pane.WaitForAssertion(() => Assert.Single(previewModule.Invocations, invocation => invocation.Identifier == "scrollTo"));
+    }
+
+    [Fact]
+    public async Task ItsPlacement_IsTheEditorsWithTheModeAndPreviewScroll_ForNotesOnly()
+    {
+        editorObject.Setup<MarkdownEditor.EditorPlacement>("placement").SetResult(new MarkdownEditor.EditorPlacement(4, 6, 1));
+        previewModule.Setup<double>("scrollTopOf", _ => true).SetResult(25);
+        var pane = await RenderWithNoteAsync();
+        pane.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor"));
+
+        Assert.Equal(new TabPlacement(4, 6, 1, IsPreview: false, 0), await pane.InvokeAsync(pane.Instance.GetPlacementAsync));
+        await pane.InvokeAsync(pane.Instance.TogglePreviewAsync);
+        Assert.Equal(new TabPlacement(4, 6, 1, IsPreview: true, 25), await pane.InvokeAsync(pane.Instance.GetPlacementAsync));
+
+        await pane.InvokeAsync(() => Workspace.NewTab());
+        var page = RenderPane(Workspace.ActiveTab!);
+        Assert.Null(await page.InvokeAsync(page.Instance.GetPlacementAsync));
     }
 }

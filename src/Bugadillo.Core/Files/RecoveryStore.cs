@@ -1,17 +1,13 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace Bugadillo.Core.Files;
 
-// Which note a recovery copy belongs to: a saved note by its path, an untitled one by an ID made when it was
-// created.
+// Which note a recovery copy belongs to: its path, or null for an untitled note, and an ID made when the note was
+// opened or created. Every opening gets its own ID, so a copy can't be overwritten by another copy of the same file,
+// such as one written while an older copy waits in the recovery tab.
 public sealed record RecoveryKey(string? NotePath, string Id)
 {
-    public static RecoveryKey ForNote(string path) =>
-        new(path, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())))[..32]);
-
-    public static RecoveryKey ForUntitled() => new(null, "untitled-" + Guid.NewGuid().ToString("N"));
+    public static RecoveryKey For(string? notePath) => new(notePath, Guid.NewGuid().ToString("N"));
 }
 
 public sealed record RecoveryCopy(RecoveryKey Key, string Text, DateTimeOffset SavedAt);
@@ -44,24 +40,24 @@ public sealed class RecoveryStore(string folder)
         }
     }
 
-    public async Task<RecoveryCopy?> NewestAsync()
+    // Every copy that can be read, newest first.
+    public async Task<IReadOnlyList<RecoveryCopy>> AllAsync()
     {
         if (!Directory.Exists(folder))
         {
-            return null;
+            return [];
         }
 
-        RecoveryCopy? newest = null;
+        var copies = new List<RecoveryCopy>();
         foreach (var informationPath in Directory.EnumerateFiles(folder, "*" + InformationExtension))
         {
-            var copy = await ReadAsync(informationPath);
-            if (copy is not null && (newest is null || copy.SavedAt > newest.SavedAt))
+            if (await ReadAsync(informationPath) is { } copy)
             {
-                newest = copy;
+                copies.Add(copy);
             }
         }
 
-        return newest;
+        return copies.OrderByDescending(copy => copy.SavedAt).ToList();
     }
 
     private async Task<RecoveryCopy?> ReadAsync(string informationPath)

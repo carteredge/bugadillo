@@ -1,7 +1,10 @@
 using Bugadillo.Core.Display;
+using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Menus;
+using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Tabs;
+using Bugadillo.Tests.Fakes;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bugadillo.UI.Tests;
@@ -163,7 +166,7 @@ public sealed class ShellTests : UiTestContext
         await RunAsync(shell, Commands.Save);
         await RunAsync(shell, Commands.OpenFile);
         Assert.Equal(path, Workspace.ActiveNote!.NotePath);
-        Assert.Single(Workspace.Group.Tabs);
+        Assert.Single(Workspace.ActiveGroup.Tabs);
 
         Type(Workspace.ActiveNote, "# Edited");
         await RunAsync(shell, Commands.Save);
@@ -182,7 +185,7 @@ public sealed class ShellTests : UiTestContext
 
         await RunAsync(shell, Commands.NewNote);
         Assert.Null(Workspace.ActiveNote!.NotePath);
-        Assert.Equal(3, Workspace.Group.Tabs.Count);
+        Assert.Equal(3, Workspace.ActiveGroup.Tabs.Count);
 
         await RunAsync(shell, Commands.ToggleAutoSave);
         Assert.True(Workspace.ActiveNote.Settings.AutoSave);
@@ -285,11 +288,11 @@ public sealed class ShellTests : UiTestContext
         Assert.True(b.IsPinned);
         await RunAsync(shell, Commands.UnpinTab, b.Id);
         await RunAsync(shell, Commands.DuplicateTab, a.Id);
-        Assert.Equal(3, Workspace.Group.Tabs.Count);
+        Assert.Equal(3, Workspace.ActiveGroup.Tabs.Count);
         await RunAsync(shell, Commands.CloseTabsToTheRight, a.Id);
-        await RunAsync(shell, Commands.CloseTabsToTheLeft, Workspace.Group.Tabs[^1].Id);
+        await RunAsync(shell, Commands.CloseTabsToTheLeft, Workspace.ActiveGroup.Tabs[^1].Id);
         await RunAsync(shell, Commands.CloseOtherTabs, a.Id);
-        Assert.Equal([a], Workspace.Group.Tabs);
+        Assert.Equal([a], Workspace.ActiveGroup.Tabs);
 
         await RunAsync(shell, Commands.CloseTab);
         await RunAsync(shell, Commands.ReopenClosedTab);
@@ -298,7 +301,7 @@ public sealed class ShellTests : UiTestContext
         await RunAsync(shell, Commands.CloseUnpinnedTabs);
         await RunAsync(shell, Commands.CloseAllTabs);
         await RunAsync(shell, Commands.CloseTab, "gone");
-        Assert.Equal(TabKind.NewTab, Assert.Single(Workspace.Group.Tabs).Kind);
+        Assert.Equal(TabKind.NewTab, Assert.Single(Workspace.ActiveGroup.Tabs).Kind);
     }
 
     [Fact]
@@ -313,6 +316,34 @@ public sealed class ShellTests : UiTestContext
         Assert.Equal(2, panes.Count);
         Assert.Contains("hidden", panes[0].ClassList);
         Assert.Equal($"panel-{b.Id}", shell.Find(".document-pane:not(.hidden)").Id);
+    }
+
+    [Fact]
+    public async Task GroupCommands_SplitAndFocusGroups()
+    {
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        var shell = Render<Shell>();
+
+        await RunAsync(shell, Commands.SplitRight);
+        await RunAsync(shell, Commands.SplitDown, a.Id);
+        await RunAsync(shell, Commands.SplitLeft, a.Id);
+        await RunAsync(shell, Commands.SplitUp, a.Id);
+        Assert.Equal(5, Workspace.Groups.Count);
+
+        // Left to right, top to bottom: Left, Up, a's group, Down, Right.
+        await RunAsync(shell, Commands.FocusGroup3);
+        Assert.Same(a, Workspace.ActiveTab);
+        await RunAsync(shell, Commands.FocusGroupLeft);
+        Assert.Same(Workspace.Groups[0], Workspace.ActiveGroup);
+        await RunAsync(shell, Commands.FocusGroupRight);
+        await RunAsync(shell, Commands.FocusGroupBelow);
+        Assert.Same(Workspace.Groups[3], Workspace.ActiveGroup);
+        await RunAsync(shell, Commands.FocusGroupAbove);
+        Assert.Same(a, Workspace.ActiveTab);
+
+        shell.WaitForAssertion(() => Assert.Equal(5, shell.FindAll(".tab-strip").Count));
+        Assert.Equal(5, shell.FindAll(".document-pane:not(.hidden)").Count);
+        Assert.Single(shell.FindAll(".tab-strip:not(.inactive-group)"));
     }
     [Fact]
     public async Task TheMenuBar_KnowsTheFilesState()
@@ -329,5 +360,74 @@ public sealed class ShellTests : UiTestContext
         var save = shell.FindAll(".menu-item").Single(item => item.QuerySelector(".menu-label")!.TextContent == "Save");
         Assert.Equal("true", save.GetAttribute("aria-disabled"));
         Assert.Equal(FileStatus.ReadOnlyReason, save.GetAttribute("title"));
+    }
+
+    [Fact]
+    public async Task WindowCommands_OpenANewWindow_AndMoveATabToOne_WithItsPlacement()
+    {
+        editorObject.Setup<MarkdownEditor.EditorPlacement>("placement").SetResult(new MarkdownEditor.EditorPlacement(1, 2, 0));
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        var shell = Render<Shell>();
+        shell.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor"));
+
+        await RunAsync(shell, Commands.NewWindow);
+        await RunAsync(shell, Commands.MoveToNewWindow, a.Id);
+        Assert.Single(Opener.Opened);
+        Workspace.NewTab();
+        await RunAsync(shell, Commands.MoveToNewWindow, a.Id);
+
+        Assert.Equal([null, new MovedTab(TabKind.Note, a.Document, IsPinned: false, new TabPlacement(1, 2, 0, IsPreview: false, 0))], Opener.Opened);
+        Assert.DoesNotContain(a, Workspace.AllTabs);
+    }
+
+    [Fact]
+    public void AHostedShell_ConnectsToItsWindow_AndStartsWithTheTabMovedToIt()
+    {
+        var host = new FakeWindowHost();
+        var note = OpenNotes.CreateUntitled(Dialogs, work => work());
+        var movedTab = new MovedTab(TabKind.Note, note, IsPinned: true, Placement: null);
+
+        Render<Shell>(parameters => parameters.Add(shell => shell.Window, new WindowStart(host, new FakeFileDrops(), movedTab)));
+        Services.GetRequiredService<WindowConnection>().SetTitle("Connected");
+
+        Assert.Equal("Connected", host.Title);
+        Assert.Same(note, Workspace.ActiveNote);
+        Assert.True(Workspace.ActiveTab!.IsPinned);
+        Assert.Single(Workspace.AllTabs);
+    }
+
+    [Fact]
+    public void AShellReopenedFromTheSession_StartsWithItsWindowsTabs()
+    {
+        var restored = new SavedWindow(new SavedGroup([new SavedTab(TabKind.NewTab, IsPinned: true), new SavedTab(TabKind.NewTab)], 1), 0);
+
+        var shell = Render<Shell>(parameters => parameters.Add(shell => shell.Window, new WindowStart(new FakeWindowHost(), new FakeFileDrops(), Restored: restored)));
+
+        shell.WaitForAssertion(() => Assert.Equal(2, Workspace.AllTabs.Count()));
+        Assert.True(Workspace.AllTabs.First().IsPinned);
+        Assert.Equal(Workspace.AllTabs.Last(), Workspace.ActiveTab);
+    }
+
+    [Fact]
+    public async Task ForTheSession_ATabsPlaceIsReadFromItsPane_UnknownOnceItsClosed()
+    {
+        editorObject.Setup<MarkdownEditor.EditorPlacement>("placement").SetResult(new MarkdownEditor.EditorPlacement(4, 6, 1));
+        var shell = await RenderWithNoteAsync();
+        var note = Workspace.ActiveTab!;
+
+        Assert.Equal(new TabPlacement(4, 6, 1, IsPreview: false, 0), await Workspace.ReadPlacement!(note));
+
+        await shell.InvokeAsync(() => Workspace.CloseAsync(note));
+        shell.Render();
+        Assert.Null(await Workspace.ReadPlacement(note));
+    }
+
+    [Fact]
+    public async Task ATabWhosePlaceCantBeRead_IsUnknown()
+    {
+        editorObject.Setup<MarkdownEditor.EditorPlacement>("placement").SetException(new Microsoft.JSInterop.JSException("gone"));
+        await RenderWithNoteAsync();
+
+        Assert.Null(await Workspace.ReadPlacement!(Workspace.ActiveTab!));
     }
 }

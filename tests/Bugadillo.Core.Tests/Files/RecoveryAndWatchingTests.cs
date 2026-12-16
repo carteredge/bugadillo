@@ -10,33 +10,36 @@ public sealed class RecoveryStoreTests : IDisposable
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task Newest_IsNullWithoutCopies()
+    public async Task All_IsEmptyWithoutCopies()
     {
-        Assert.Null(await new RecoveryStore(Path.Combine(folder.Path, "missing")).NewestAsync());
-        Assert.Null(await new RecoveryStore(folder.Path).NewestAsync());
+        Assert.Empty(await new RecoveryStore(Path.Combine(folder.Path, "missing")).AllAsync());
+        Assert.Empty(await new RecoveryStore(folder.Path).AllAsync());
     }
 
     [Fact]
-    public async Task Newest_SkipsCopiesItCantUse()
+    public async Task All_ListsEveryCopyNewestFirst_SkippingCopiesItCantUse()
     {
         var store = new RecoveryStore(folder.Path);
         await store.WriteAsync(new RecoveryKey(@"C:\a.md", "good"), "good", Now);
+        await store.WriteAsync(RecoveryKey.For(null), "older", Now.AddMinutes(-1));
+        await store.WriteAsync(RecoveryKey.For(null), "newer", Now.AddMinutes(1));
         await File.WriteAllTextAsync(folder.File("orphan.yaml"), "path: x\nsaved: 2030-01-01T00:00:00Z\n");
         await File.WriteAllTextAsync(folder.File("undated.yaml"), "path: x\n");
         await File.WriteAllTextAsync(folder.File("undated.md"), "x");
 
-        var newest = await store.NewestAsync();
+        var copies = await store.AllAsync();
 
-        Assert.Equal("good", newest!.Text);
-        Assert.Equal(@"C:\a.md", newest.Key.NotePath);
-        Assert.Equal(Now, newest.SavedAt);
+        Assert.Equal(["newer", "good", "older"], copies.Select(copy => copy.Text));
+        Assert.Equal(@"C:\a.md", copies[1].Key.NotePath);
+        Assert.Null(copies[0].Key.NotePath);
+        Assert.Equal(Now, copies[1].SavedAt);
     }
 
     [Fact]
     public async Task Delete_RemovesBothFiles_AndIgnoresMissingOnes()
     {
         var store = new RecoveryStore(folder.Path);
-        var key = RecoveryKey.ForUntitled();
+        var key = RecoveryKey.For(null);
         await store.WriteAsync(key, "x", Now);
 
         store.Delete(key);
@@ -47,10 +50,40 @@ public sealed class RecoveryStoreTests : IDisposable
     }
 
     [Fact]
-    public void Keys_ForTheSameNote_Match_WhateverTheCase()
+    public void Keys_AreUnique_EvenForTheSameNote()
     {
-        Assert.Equal(RecoveryKey.ForNote(@"C:\Notes\A.md").Id, RecoveryKey.ForNote(@"c:\notes\a.md").Id);
-        Assert.NotEqual(RecoveryKey.ForUntitled().Id, RecoveryKey.ForUntitled().Id);
+        Assert.NotEqual(RecoveryKey.For(@"C:\Notes\A.md").Id, RecoveryKey.For(@"C:\Notes\A.md").Id);
+        Assert.Equal(@"C:\Notes\A.md", RecoveryKey.For(@"C:\Notes\A.md").NotePath);
+    }
+
+    [Fact]
+    public async Task TheList_KnowsWhichNotesHaveOtherChanges_AndForgetsCopiesTakenDiscardedOrKept()
+    {
+        var store = new RecoveryStore(folder.Path);
+        await store.WriteAsync(RecoveryKey.For(@"C:\Notes\A.md"), "copy", Now);
+        await store.WriteAsync(RecoveryKey.For(null), "untitled", Now.AddMinutes(-1));
+        var list = new RecoveryList(store);
+
+        await list.LoadAsync();
+
+        var (saved, untitled) = (list.Copies[0], list.Copies[1]);
+        Assert.True(list.HasOtherChanges(@"c:\notes\a.md", "mine"));
+        Assert.False(list.HasOtherChanges(@"C:\Notes\A.md", "copy"));
+        Assert.False(list.HasOtherChanges(@"C:\Notes\B.md", "mine"));
+
+        list.Take(saved);
+        Assert.False(list.Contains(saved));
+        Assert.False(list.HasOtherChanges(@"C:\Notes\A.md", "mine"));
+        Assert.Equal(4, Directory.GetFiles(folder.Path).Length);
+
+        list.Discard(untitled);
+        Assert.Empty(list.Copies);
+        Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
+
+        await list.LoadAsync();
+        list.Keep();
+        Assert.Empty(list.Copies);
+        Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
     }
 
     public void Dispose() => folder.Dispose();
@@ -155,11 +188,20 @@ public sealed class FileDialogsTests
     }
 
     [Fact]
-    public void RestoreRecovery_MapsTheChoices()
+    public void RecoveryDialogs_AreTitlesWithLinks_AndMapTheirChoices()
     {
-        Assert.Equal(RecoveryAnswer.Restore, FileDialogs.ToRestoreRecovery(Result("restore")));
-        Assert.Equal(RecoveryAnswer.Discard, FileDialogs.ToRestoreRecovery(Result("discard")));
-        Assert.Null(FileDialogs.ToRestoreRecovery(null));
+        Assert.Equal(UnrestoredCopiesAnswer.Delete, FileDialogs.ToUnrestoredCopies(Result("delete")));
+        Assert.Equal(UnrestoredCopiesAnswer.Keep, FileDialogs.ToUnrestoredCopies(Result("keep")));
+        Assert.Null(FileDialogs.ToUnrestoredCopies(null));
+        Assert.Equal(OtherChangesAnswer.Save, FileDialogs.ToOtherChanges(Result("save")));
+        Assert.Equal(OtherChangesAnswer.SaveAs, FileDialogs.ToOtherChanges(Result("saveAs")));
+        Assert.Null(FileDialogs.ToOtherChanges(Result("cancel")));
+        foreach (var request in new[] { FileDialogs.UnrestoredCopies(), FileDialogs.ListedCopyHasOtherChanges(), FileDialogs.FileChangedAfterCopy() })
+        {
+            Assert.Null(request.Message);
+            Assert.Equal(DialogLayout.Links, request.Layout);
+        }
+
         Assert.False(FileDialogs.ToSaveFirst(null));
         Assert.Equal("OK", FileDialogs.Message("T", "M").Choices.Single().Label);
     }

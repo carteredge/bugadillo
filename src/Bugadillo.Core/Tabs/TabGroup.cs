@@ -1,11 +1,13 @@
 namespace Bugadillo.Core.Tabs;
 
-// A tab strip and the tab it shows. Pinned tabs come first. Recent lists the tabs from most to least recently
-// active, for Ctrl + Tab and for choosing the tab shown after one closes.
-public sealed class TabGroup
+// A tab strip and the tab it shows, one group in the window's layout. Pinned tabs come first. Recent lists the
+// tabs from most to least recently active, for Ctrl + Tab and for choosing the tab shown after one closes.
+public sealed class TabGroup : LayoutNode
 {
     private readonly List<Tab> tabs = [];
     private readonly List<Tab> recent = [];
+
+    public string Id { get; } = Guid.NewGuid().ToString("N");
 
     public IReadOnlyList<Tab> Tabs => tabs;
 
@@ -65,9 +67,16 @@ public sealed class TabGroup
     internal void Move(Tab tab, int index)
     {
         tabs.Remove(tab);
+        InsertAt(tab, index);
+    }
+
+    // Adds a tab brought from another group at a position, kept within its own section. A negative index is the
+    // end of the strip.
+    internal void InsertAt(Tab tab, int index)
+    {
         var first = tab.IsPinned ? 0 : PinnedCount;
         var last = tab.IsPinned ? PinnedCount : tabs.Count;
-        tabs.Insert(Math.Clamp(index, first, last), tab);
+        tabs.Insert(index < 0 ? last : Math.Clamp(index, first, last), tab);
     }
 
     internal void SetPinned(Tab tab, bool isPinned)

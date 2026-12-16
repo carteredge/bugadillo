@@ -6,10 +6,10 @@ import { fakeDotnet, settle, shortcuts } from "./helpers.js";
 
 const options = { footnoteCleanupDelay: 100, shortcuts, findMatchCountLimit: 1000, dragThreshold: 4, dragScrollMargin: 24 };
 
-function mount(text) {
+function mount(text, extraOptions = {}) {
     const parent = document.createElement("div");
     document.body.append(parent);
-    return { parent, editor: createEditor(parent, text, fakeDotnet(), options) };
+    return { parent, editor: createEditor(parent, text, fakeDotnet(), { ...options, ...extraOptions }) };
 }
 
 describe("createEditor", () => {
@@ -154,5 +154,42 @@ describe("createEditor", () => {
         editor.runCommand("selectAll");
         editor.runCommand("cut");
         expect(editor.snapshot()).toMatchObject({ text: "", undoDepth: 1 });
+    });
+
+    it("reports its placement, and starts at a placement it's given, kept within the text", () => {
+        const scroll = vi.spyOn(EditorView, "scrollIntoView");
+        const { parent, editor } = mount("one\ntwo\nthree", { placement: { anchor: 4, head: 99, top: 8 } });
+        const scroller = parent.querySelector(".cm-scroller");
+        Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+        editor.remeasure();
+
+        expect(editor.placement()).toEqual({ anchor: 4, head: 13, top: 0 });
+        expect(scroll).toHaveBeenCalledWith(8, { y: "start" });
+        scroll.mockClear();
+
+        mount("text").editor.placement();
+        expect(scroll).not.toHaveBeenCalled();
+        scroll.mockRestore();
+    });
+
+    it("keeps a placement given while hidden until it's shown, and reports the top it last showed while hidden", () => {
+        const scroll = vi.spyOn(EditorView, "scrollIntoView");
+        const { parent, editor } = mount("one\ntwo\nthree", { placement: { anchor: 0, head: 0, top: 99 } });
+        const scroller = parent.querySelector(".cm-scroller");
+
+        editor.remeasure();
+        expect(scroll).not.toHaveBeenCalled();
+        expect(editor.placement().top).toBe(13);
+
+        Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+        editor.remeasure();
+        expect(scroll).toHaveBeenCalledWith(13, { y: "start" });
+
+        vi.spyOn(EditorView.prototype, "lineBlockAtHeight").mockReturnValue({ from: 4 });
+        scroller.dispatchEvent(new Event("scroll"));
+        Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 0 });
+        scroller.dispatchEvent(new Event("scroll"));
+        expect(editor.placement().top).toBe(4);
+        scroll.mockRestore();
     });
 });

@@ -1,0 +1,170 @@
+@implements IAsyncDisposable
+@inject Workspace Workspace
+@inject EditorSettings Settings
+@inject IJSRuntime JS
+
+@{
+    var groupBounds = Workspace.Layout.GroupBounds();
+}
+<div class="group-area" @ref="area">
+    @foreach (var entry in groupBounds)
+    {
+        var group = entry.Group;
+        <nav @key="StripKey(group)" class="group-strip" style="@StripStyle(entry.Bounds)" aria-label="Open items">
+            <TabStrip Group="group" IsActiveGroup="group == Workspace.ActiveGroup" OnCommand="OnCommand" />
+        </nav>
+        <div @key="FrameKey(group)" class="group-frame" style="@ContentStyle(entry.Bounds)" data-group-id="@group.Id"
+             data-tab-count="@group.Tabs.Count"></div>
+    }
+    @foreach (var tab in PanesInOrder())
+    {
+        var group = Workspace.GroupOf(tab);
+        <DocumentPane @key="tab.Id" Tab="tab" IsVisible="tab == group.Active" IsActive="tab == Workspace.ActiveTab"
+                      Style="@ContentStyle(BoundsOf(groupBounds, group))" OnModeChanged="OnModeChanged" OnRegistered="OnRegistered" />
+    }
+    @foreach (var divider in Workspace.Layout.Dividers())
+    {
+        <div @key="DividerKey(divider)" class="group-divider @(divider.Split.Orientation == SplitOrientation.Row ? "row" : "column")"
+             style="@DividerStyle(divider.Bounds)" data-split-id="@divider.Split.Id" data-index="@divider.Index"
+             data-orientation="@divider.Split.Orientation" @ondblclick="() => Workspace.EvenOut(divider.Split, divider.Index)"></div>
+    }
+    <div class="tab-drop-indicator" aria-hidden="true" @ref="indicator"></div>
+    <div class="group-drop-shade" aria-hidden="true" @ref="shade"></div>
+</div>
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/tabs.js";
+
+    private readonly List<Tab> paneOrder = [];
+    private ElementReference area;
+    private ElementReference indicator;
+    private ElementReference shade;
+    private IJSObjectReference? module;
+    private IJSObjectReference? registration;
+    private DotNetObjectReference<GroupArea>? selfReference;
+
+    [Parameter]
+    public EventCallback<CommandRequest> OnCommand { get; set; }
+
+    [Parameter]
+    public EventCallback OnModeChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<DocumentPane> OnRegistered { get; set; }
+
+    protected override void OnInitialized() => Workspace.Changed += OnWorkspaceChanged;
+
+    private void OnWorkspaceChanged() => InvokeAsync(StateHasChanged);
+
+    private static string StripKey(TabGroup group) => $"strip-{group.Id}";
+
+    private static string FrameKey(TabGroup group) => $"frame-{group.Id}";
+
+    private static string DividerKey(DividerBounds divider) => $"divider-{divider.Split.Id}-{divider.Index}";
+
+    private static Bounds BoundsOf(IReadOnlyList<GroupBounds> all, TabGroup group) =>
+        all.FirstOrDefault(entry => entry.Group == group)?.Bounds ?? Bounds.Whole;
+
+    // Panes keep the order their tabs opened in, so moving a tab to another group doesn't move its pane in the page,
+    // which would lose its scroll position.
+    private IReadOnlyList<Tab> PanesInOrder()
+    {
+        var open = Workspace.AllTabs.ToHashSet();
+        paneOrder.RemoveAll(tab => !open.Contains(tab));
+        paneOrder.AddRange(open.Where(tab => !paneOrder.Contains(tab)));
+        return paneOrder;
+    }
+
+    private static string Percent(double fraction) => (fraction * 100).ToString("0.####", CultureInfo.InvariantCulture) + "%";
+
+    private static string StripStyle(Bounds bounds) =>
+        $"left: {Percent(bounds.Left)}; top: {Percent(bounds.Top)}; width: {Percent(bounds.Width)};";
+
+    private static string ContentStyle(Bounds bounds) =>
+        $"left: {Percent(bounds.Left)}; top: calc({Percent(bounds.Top)} + var(--tab-strip-height)); " +
+        $"width: {Percent(bounds.Width)}; height: calc({Percent(bounds.Height)} - var(--tab-strip-height));";
+
+    private static string DividerStyle(Bounds bounds) =>
+        $"left: {Percent(bounds.Left)}; top: {Percent(bounds.Top)}; width: {Percent(bounds.Width)}; height: {Percent(bounds.Height)};";
+
+    [JSInvokable]
+    public void MoveTab(string tabId, string groupId, int index)
+    {
+        if (FindTab(tabId) is { } tab && FindGroup(groupId) is { } group)
+        {
+            Workspace.MoveToGroup(tab, group, index);
+        }
+    }
+
+    [JSInvokable]
+    public void SplitTab(string tabId, string groupId, string side)
+    {
+        if (FindTab(tabId) is { } tab && FindGroup(groupId) is { } group && Enum.TryParse<SplitSide>(side, out var splitSide))
+        {
+            Workspace.MoveToNewGroup(tab, group, splitSide);
+        }
+    }
+
+    [JSInvokable]
+    public void MoveDivider(string splitId, int index, double position, double minimumSize)
+    {
+        if (Workspace.Layout.FindSplit(splitId) is { } split)
+        {
+            Workspace.MoveDivider(split, index, position, minimumSize);
+        }
+    }
+
+    [JSInvokable]
+    public void ActivatePane(string tabId)
+    {
+        if (FindTab(tabId) is { } tab && Workspace.ActiveTab != tab)
+        {
+            Workspace.Activate(tab);
+        }
+    }
+
+    private Tab? FindTab(string id) => Workspace.AllTabs.FirstOrDefault(tab => tab.Id == id);
+
+    private TabGroup? FindGroup(string id) => Workspace.Groups.FirstOrDefault(group => group.Id == id);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        selfReference = DotNetObjectReference.Create(this);
+        module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+        registration = await module.InvokeAsync<IJSObjectReference>("registerGroupArea", area, indicator, shade, selfReference, new
+        {
+            dragThreshold = Settings.DragThresholdPixels,
+            minimumGroupSize = Settings.MinimumGroupSizePixels,
+            edgeFraction = Settings.GroupDropEdgeFraction,
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Workspace.Changed -= OnWorkspaceChanged;
+        try
+        {
+            if (registration is not null)
+            {
+                await registration.InvokeVoidAsync("dispose");
+                await registration.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

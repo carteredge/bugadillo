@@ -13,7 +13,7 @@ public sealed class WorkspaceTests : IAsyncLifetime
 
     private DialogAnswers Answers => harness.Answers;
 
-    private IEnumerable<string> Titles => Workspace.Group.Tabs.Select(tab => tab.Title);
+    private IEnumerable<string> Titles => Workspace.ActiveGroup.Tabs.Select(tab => tab.Title);
 
     public async Task InitializeAsync()
     {
@@ -59,7 +59,7 @@ public sealed class WorkspaceTests : IAsyncLifetime
         await harness.OpenAsync(b.Document!.NotePath!);
 
         Assert.Equal(b, Workspace.ActiveTab);
-        Assert.Equal(3, Workspace.Group.Tabs.Count);
+        Assert.Equal(3, Workspace.ActiveGroup.Tabs.Count);
     }
 
     [Fact]
@@ -69,8 +69,8 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Assert.Equal([NoteTitle.Untitled], Titles);
 
         Workspace.NewNote();
-        Assert.Equal(2, Workspace.Group.Tabs.Count);
-        Assert.NotEqual(Workspace.Group.Tabs[0].Document, Workspace.Group.Tabs[1].Document);
+        Assert.Equal(2, Workspace.ActiveGroup.Tabs.Count);
+        Assert.NotEqual(Workspace.ActiveGroup.Tabs[0].Document, Workspace.ActiveGroup.Tabs[1].Document);
     }
 
     [Fact]
@@ -164,7 +164,7 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Assert.False(await Workspace.CloseAsync(tab));
 
         Assert.Equal("Unsaved Changes", Answers.Shown.Single().Title);
-        Assert.Contains(tab, Workspace.Group.Tabs);
+        Assert.Contains(tab, Workspace.ActiveGroup.Tabs);
     }
 
     [Fact]
@@ -210,9 +210,9 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Type(b.Document!, "draft b");
         Answers.Then(null).Then("save");
 
-        Assert.False(await Workspace.CloseAllAsync());
-        Assert.Equal(3, Workspace.Group.Tabs.Count);
-        Assert.True(await Workspace.CloseAllAsync());
+        Assert.False(await Workspace.CloseAllAsync(Workspace.ActiveTab!));
+        Assert.Equal(3, Workspace.ActiveGroup.Tabs.Count);
+        Assert.True(await Workspace.CloseAllAsync(Workspace.ActiveTab!));
 
         var dialog = Answers.Shown[0];
         Assert.Equal(["a", "b"], dialog.ListItems);
@@ -227,10 +227,10 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Workspace.NewNote();
         Type(harness.Note, "untitled draft");
         Answers.Then("save");
-        Assert.False(await Workspace.CloseAllAsync());
+        Assert.False(await Workspace.CloseAllAsync(Workspace.ActiveTab!));
 
         Answers.Then("dontSave");
-        Assert.True(await Workspace.CloseAllAsync());
+        Assert.True(await Workspace.CloseAllAsync(Workspace.ActiveTab!));
         Assert.Equal([Tab.NewTabTitle], Titles);
     }
 
@@ -252,12 +252,12 @@ public sealed class WorkspaceTests : IAsyncLifetime
         await Workspace.CloseToTheLeftAsync(a);
         Assert.Equal(["a", "b", "d"], Titles);
 
-        await Workspace.CloseOthersAsync(Workspace.Group.Tabs[1]);
+        await Workspace.CloseOthersAsync(Workspace.ActiveGroup.Tabs[1]);
         Assert.Equal(["b"], Titles);
 
         var pinned = await OpenTabAsync("e.md");
         Workspace.SetPinned(pinned, true);
-        await Workspace.CloseUnpinnedAsync();
+        await Workspace.CloseUnpinnedAsync(Workspace.ActiveTab!);
         Assert.Equal(["e"], Titles);
         Assert.NotEqual(b, d);
     }
@@ -325,9 +325,9 @@ public sealed class WorkspaceTests : IAsyncLifetime
         await Workspace.ReopenClosedTabAsync();
         Assert.Equal(TabKind.ProjectSettings, Workspace.ActiveTab!.Kind);
 
-        await Workspace.CloseAsync(Workspace.Group.Tabs.First(tab => tab.IsNote && tab.Document == Workspace.ActiveTab.Document));
-        Assert.DoesNotContain(Workspace.Group.Tabs, tab => tab.Kind == TabKind.ProjectSettings);
-        Workspace.ShowProjectSettings(Workspace.Group.Tabs[0]);
+        await Workspace.CloseAsync(Workspace.ActiveGroup.Tabs.First(tab => tab.IsNote && tab.Document == Workspace.ActiveTab.Document));
+        Assert.DoesNotContain(Workspace.ActiveGroup.Tabs, tab => tab.Kind == TabKind.ProjectSettings);
+        Workspace.ShowProjectSettings(Workspace.ActiveGroup.Tabs[0]);
         Workspace.ShowProjectSettings(settings);
         Assert.Equal(TabKind.ProjectSettings, Workspace.ActiveTab!.Kind);
     }
@@ -353,7 +353,7 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Assert.Equal(c, Workspace.ActiveTab);
         Workspace.EndCycle();
         Workspace.EndCycle();
-        Assert.Equal([c, a, b], Workspace.Group.Recent);
+        Assert.Equal([c, a, b], Workspace.ActiveGroup.Recent);
     }
 
     [Fact]
@@ -458,90 +458,5 @@ public sealed class WorkspaceTests : IAsyncLifetime
         Assert.Null(harness.Window.ConfirmClose);
         Assert.Empty(harness.Inserted);
         Assert.Empty(harness.OpenNotes.All);
-    }
-}
-
-public sealed class WorkspaceRecoveryTests : IDisposable
-{
-    private readonly List<WorkspaceHarness> harnesses = [];
-
-    public void Dispose()
-    {
-        foreach (var harness in harnesses)
-        {
-            harness.Dispose();
-        }
-    }
-
-    private async Task<WorkspaceHarness> CreateAsync()
-    {
-        var harness = await WorkspaceHarness.CreateAsync();
-        harnesses.Add(harness);
-        return harness;
-    }
-
-    [Fact]
-    public async Task AfterACrash_TheNewestRecoveryCopyCanBeRestored()
-    {
-        var harness = await CreateAsync();
-        var path = await harness.WriteNoteAsync("note.md", "on disk");
-        var store = new RecoveryStore(harness.RecoveryFolder);
-        await store.WriteAsync(RecoveryKey.ForUntitled(), "older", harness.Clock.Now.AddMinutes(-5));
-        await store.WriteAsync(RecoveryKey.ForNote(path), "# Newer", harness.Clock.Now);
-        harness.Answers.Then("restore");
-
-        await harness.StartAsync();
-
-        Assert.Equal("Recover Unsaved Work", harness.Answers.Shown.Single().Title);
-        Assert.Equal("# Newer", harness.Note.Text.Text);
-        Assert.Equal(path, harness.Note.NotePath);
-        Assert.True(harness.Note.IsDirty);
-        Assert.Equal("● Newer — Bugadillo", harness.Window.Title);
-        Assert.Equal(4, Directory.GetFiles(harness.RecoveryFolder).Length);
-
-        await harness.Note.SaveAsync();
-        Assert.Equal(2, Directory.GetFiles(harness.RecoveryFolder).Length);
-    }
-
-    [Fact]
-    public async Task ARestoredUntitledCopy_IsUnsaved()
-    {
-        var harness = await CreateAsync();
-        await new RecoveryStore(harness.RecoveryFolder).WriteAsync(RecoveryKey.ForUntitled(), "lost work", harness.Clock.Now);
-        harness.Answers.Then("restore");
-
-        await harness.StartAsync();
-
-        Assert.Null(harness.Note.NotePath);
-        Assert.True(harness.Note.IsDirty);
-        Assert.True(harness.Note.Text.IsDirty);
-    }
-
-    [Theory]
-    [InlineData("discard", 0)]
-    [InlineData(null, 2)]
-    public async Task ARecoveryCopy_CanBeDiscarded_OrLeftForLater(string? choice, int filesLeft)
-    {
-        var harness = await CreateAsync();
-        await new RecoveryStore(harness.RecoveryFolder).WriteAsync(RecoveryKey.ForUntitled(), "lost work", harness.Clock.Now);
-        harness.Answers.Then(choice);
-
-        await harness.StartAsync();
-
-        Assert.Equal(TabKind.NewTab, harness.Workspace.ActiveTab!.Kind);
-        Assert.Equal(filesLeft, Directory.GetFiles(harness.RecoveryFolder).Length);
-        Assert.Empty(harness.OpenNotes.All);
-    }
-
-    [Fact]
-    public async Task UnreadableRecoveryCopies_AreSkipped()
-    {
-        var harness = await CreateAsync();
-        Directory.CreateDirectory(harness.AppData.Path);
-        File.WriteAllText(harness.RecoveryFolder, "not a folder");
-
-        await harness.StartAsync();
-
-        Assert.Equal(TabKind.NewTab, harness.Workspace.ActiveTab!.Kind);
     }
 }

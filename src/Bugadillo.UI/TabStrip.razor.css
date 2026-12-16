@@ -29,6 +29,11 @@
     box-shadow: inset 0 -2px 0 var(--selection-accent-border);
 }
 
+/* Only the active group's active tab is underlined, so it's clear which group commands go to. */
+.tab-strip.inactive-group .tab.active {
+    box-shadow: none;
+}
+
 .tab.dragging {
     opacity: 0.4;
 }
@@ -42,20 +47,6 @@
     box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
     opacity: 0.9;
     pointer-events: none;
-}
-
-.tab-drop-indicator {
-    display: none;
-    position: fixed;
-    z-index: 99;
-    width: 2px;
-    margin-left: -1px;
-    background: var(--selection-accent-border);
-    pointer-events: none;
-}
-
-.tab-drop-indicator.shown {
-    display: block;
 }
 
 .tab-title {

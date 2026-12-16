@@ -2,8 +2,8 @@ using Bugadillo.Core.Hosting;
 
 namespace Bugadillo.App.Hosting;
 
-// The editor posts dropped files with WebView2's postMessageWithAdditionalObjects; their paths arrive here as
-// the message's additional objects.
+// One window's dropped files. The editor posts them with WebView2's postMessageWithAdditionalObjects; their paths
+// arrive here as the message's additional objects.
 public sealed class WebViewFileDrops : IFileDrops
 {
     public const string Message = "filesDropped";

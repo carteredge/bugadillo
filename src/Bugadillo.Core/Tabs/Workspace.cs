@@ -2,15 +2,18 @@ using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
+using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Microsoft.Extensions.Logging;
 
 namespace Bugadillo.Core.Tabs;
 
-// A window's tabs: opening, closing, switching, pinning, and duplicating them, and the window-wide file commands
-// (Save All, the unsaved-changes check on closing, dropped files, saving when the window loses focus). The notes
-// themselves are shared through OpenNotes, so a note open in two tabs is one document.
-public sealed class Workspace : IDisposable
+// A window's tab groups and their tabs: opening, closing, switching, pinning, duplicating, splitting, and moving
+// them, and the window-wide file commands (Save All, the unsaved-changes check on closing, dropped files, saving
+// when the window loses focus). The notes themselves are shared through OpenNotes, so a note open in two tabs is
+// one document. Commands without a tab act on the active group, the one holding the active tab. Recording and
+// reopening the window for the session is in WorkspaceSession.cs.
+public sealed partial class Workspace : IDisposable
 {
     private const string WindowTitleSuffix = " — Bugadillo";
     private const string UnsavedMarker = "● ";
@@ -21,13 +24,19 @@ public sealed class Workspace : IDisposable
     private readonly IWindowHost window;
     private readonly IFileDrops drops;
     private readonly OpenNotes notes;
+    private readonly OpenWindows windows;
+    private readonly IWindowOpener opener;
     private readonly UserData userData;
     private readonly SavingSettings saving;
+    private readonly SessionRestore restore;
+    private readonly SessionRecorder recorder;
     private readonly ILogger<Workspace> logger;
     private readonly Stack<ClosedTab> closed = new();
+    private readonly List<TabGroup> recentGroups = [];
     private Func<Func<Task>, Task> dispatch = work => work();
     private int cycleStep;
     private bool isStarted;
+    private bool isDisposed;
 
     public Workspace(
         DialogService dialogs,
@@ -35,8 +44,12 @@ public sealed class Workspace : IDisposable
         IWindowHost window,
         IFileDrops drops,
         OpenNotes notes,
+        OpenWindows windows,
+        IWindowOpener opener,
         UserData userData,
         SavingSettings saving,
+        SessionRestore restore,
+        SessionRecorder recorder,
         ILogger<Workspace> logger)
     {
         this.dialogs = dialogs;
@@ -44,20 +57,35 @@ public sealed class Workspace : IDisposable
         this.window = window;
         this.drops = drops;
         this.notes = notes;
+        this.windows = windows;
+        this.opener = opener;
         this.userData = userData;
         this.saving = saving;
+        this.restore = restore;
+        this.recorder = recorder;
         this.logger = logger;
+        ActiveGroup = new TabGroup();
+        Layout = new GroupLayout(ActiveGroup);
+        recentGroups.Add(ActiveGroup);
+        window.Activated += OnWindowActivated;
         window.Deactivated += OnWindowDeactivated;
+        window.Closed += Dispose;
         window.ConfirmClose = ConfirmCloseAsync;
         drops.Dropped += OnFilesDropped;
     }
 
-    // The tabs, the active tab, or anything a tab shows (title, unsaved state, settings) changed.
+    // The groups, the tabs, the active tab, or anything a tab shows (title, unsaved state, settings) changed.
     public event Action? Changed;
 
-    public TabGroup Group { get; } = new();
+    public GroupLayout Layout { get; }
 
-    public Tab? ActiveTab => Group.Active;
+    public IReadOnlyList<TabGroup> Groups => Layout.Groups;
+
+    public TabGroup ActiveGroup { get; private set; }
+
+    public IEnumerable<Tab> AllTabs => Groups.SelectMany(group => group.Tabs);
+
+    public Tab? ActiveTab => ActiveGroup.Active;
 
     public NoteDocument? ActiveNote => ActiveTab?.Document;
 
@@ -68,8 +96,10 @@ public sealed class Workspace : IDisposable
     // Inserts text at the last drop point in a tab's editor; set by the UI for each note tab.
     public Func<Tab, string, Task>? InsertAtDrop { get; set; }
 
-    // Opens the first tab, once. If the app didn't close normally, the newest recovery copy is offered in it.
-    public async Task StartAsync(Func<Func<Task>, Task> dispatcher)
+    // Opens the first tabs, once: the tab moved here from another window, the window's tabs from the session, or a
+    // new-tab page. In the app's first window, if the app didn't close normally, the recovery tab lists the copies
+    // left behind instead.
+    public async Task StartAsync(Func<Func<Task>, Task> dispatcher, MovedTab? movedTab = null, SavedWindow? restored = null)
     {
         if (isStarted)
         {
@@ -78,22 +108,83 @@ public sealed class Workspace : IDisposable
 
         isStarted = true;
         dispatch = dispatcher;
-        foreach (var problem in userData.Problems)
+        var isFirstWindow = windows.Add(this);
+        if (movedTab is not null)
         {
-            logger.LogWarning("{Problem}", problem);
+            AddMoved(movedTab);
+            return;
         }
 
-        if (!await OfferRecoveryAsync())
+        if (isFirstWindow)
+        {
+            foreach (var problem in userData.Problems)
+            {
+                logger.LogWarning("{Problem}", problem);
+            }
+        }
+
+        if (restored is not null)
+        {
+            await RestoreAsync(restored);
+            return;
+        }
+
+        if (!isFirstWindow)
         {
             NewTab();
+            return;
         }
+
+        if (!await ListRecoveryCopiesAsync())
+        {
+            NewTab();
+            return;
+        }
+
+        Add(new Tab(TabKind.Recovery, null), ActiveGroup, after: null);
     }
 
-    // After the active tab, or last, as when the strip's empty space is double-clicked.
-    public void NewTab(bool atEnd = false) => Add(new Tab(TabKind.NewTab, null), atEnd ? null : ActiveTab);
+    public void NewWindow() => opener.OpenWindow();
+
+    // A window's only tab stays, and neither Project Settings, which belongs to the note it was opened from in this
+    // window, nor the recovery tab can move.
+    public bool CanMoveToNewWindow(Tab tab) => !IsOneOfAKind(tab) && AllTabs.Skip(1).Any();
+
+    // The tab leaves this window and opens in a new one, where it starts at the given placement. Its note stays
+    // open throughout: the new window's tab takes over a hold made here.
+    public void MoveToNewWindow(Tab tab, TabPlacement? placement)
+    {
+        if (!CanMoveToNewWindow(tab) || FindGroup(tab) is null)
+        {
+            return;
+        }
+
+        var note = tab is { IsNote: true, Document: { } document } ? notes.Hold(document) : null;
+        Remove(tab, rememberClosed: false);
+        opener.OpenWindow(new MovedTab(tab.Kind, note, tab.IsPinned, placement));
+    }
+
+    // After the given tab in its group, or after the active tab.
+    public void NewTab(Tab? after = null)
+    {
+        var group = FindGroup(after) ?? ActiveGroup;
+        Add(new Tab(TabKind.NewTab, null), group, after ?? group.Active);
+    }
+
+    // At the end of a group's strip, as when its empty space is double-clicked.
+    public void NewTabAtEnd(TabGroup group) => Add(new Tab(TabKind.NewTab, null), group, after: null);
+
+    public TabGroup GroupOf(Tab tab) => Groups.First(group => group.Contains(tab));
+
+    // Null for a tab that has closed since it was asked about, such as the tab a link was followed from.
+    private TabGroup? FindGroup(Tab? tab) => tab is null ? null : Groups.FirstOrDefault(group => group.Contains(tab));
 
     // In place of a new-tab page (the one given, or the active one), otherwise in a new tab.
-    public void NewNote(Tab? page = null) => Show(notes.CreateUntitled(dialogs, dispatch), page, ActiveTab);
+    public void NewNote(Tab? page = null)
+    {
+        var group = FindGroup(page) ?? ActiveGroup;
+        Show(notes.CreateUntitled(dialogs, dispatch), page, group.Active, group);
+    }
 
     public async Task OpenFileAsync(Tab? page = null)
     {
@@ -127,11 +218,13 @@ public sealed class Workspace : IDisposable
         await UserFiles.SaveAsync(userData.State, dialogs, logger);
     }
 
-    // Shows a note: switches to its tab if this window shows it already, otherwise opens it in a tab after
-    // `beside` (or the active tab), or in place of a new-tab page. False if it couldn't be read.
+    // Shows a note: switches to its tab if the group shows it already, otherwise opens it in a tab after `beside`
+    // (or the active tab) in that tab's group, or in place of a new-tab page. A note open only in another group gets
+    // another tab here, sharing the note. False if it couldn't be read.
     public async Task<bool> OpenAsync(string path, Tab? page = null, Tab? beside = null)
     {
-        if (Group.Tabs.FirstOrDefault(tab => tab.IsNote && tab.Document!.NotePath is { } open && RecentItems.SamePath(open, path)) is { } shown)
+        var group = FindGroup(beside) ?? FindGroup(page) ?? ActiveGroup;
+        if (group.Tabs.FirstOrDefault(tab => tab.IsNote && tab.Document!.NotePath is { } open && RecentItems.SamePath(open, path)) is { } shown)
         {
             Activate(shown);
             return true;
@@ -142,11 +235,11 @@ public sealed class Workspace : IDisposable
             return false;
         }
 
-        Show(note, page, beside ?? ActiveTab);
+        Show(note, page, beside ?? group.Active, group);
         return true;
     }
 
-    // Opens or switches to the Project Settings tab for the project of a note tab.
+    // Opens or switches to the Project Settings tab for the project of a note tab, which is one tab in the window.
     public void ShowProjectSettings(Tab from)
     {
         if (from.Document is not { } note)
@@ -154,29 +247,48 @@ public sealed class Workspace : IDisposable
             return;
         }
 
-        var existing = Group.Tabs.FirstOrDefault(tab => tab.Kind == TabKind.ProjectSettings && tab.Document!.SharesProjectWith(note));
+        var existing = AllTabs.FirstOrDefault(tab => tab.Kind == TabKind.ProjectSettings && tab.Document!.SharesProjectWith(note));
         if (existing is not null)
         {
             Activate(existing);
             return;
         }
 
-        Add(new Tab(TabKind.ProjectSettings, note), from);
+        Add(new Tab(TabKind.ProjectSettings, note), GroupOf(from), from);
     }
 
     public void Activate(Tab tab) => Activate(tab, remember: true);
+
+    // Focuses a group's active tab: Ctrl + 1 to 8 count the groups from 0 here.
+    public void FocusGroup(int index)
+    {
+        if (index >= 0 && index < Groups.Count && Groups[index].Active is { } tab)
+        {
+            Activate(tab);
+        }
+    }
+
+    // Ctrl + K, then an arrow.
+    public void FocusNeighbor(SplitSide side)
+    {
+        if (Layout.Neighbor(ActiveGroup, side)?.Active is { } tab)
+        {
+            Activate(tab);
+        }
+    }
 
     // Ctrl + Tab: steps through tabs in recently used order, without changing that order until the choice is
     // made (EndCycle, when Ctrl is released).
     public void CycleRecent(bool forward)
     {
-        if (Group.Recent.Count < 2)
+        var recent = ActiveGroup.Recent;
+        if (recent.Count < 2)
         {
             return;
         }
 
-        cycleStep = ((forward ? cycleStep + 1 : cycleStep - 1) % Group.Recent.Count + Group.Recent.Count) % Group.Recent.Count;
-        Activate(Group.Recent[cycleStep], remember: false);
+        cycleStep = ((forward ? cycleStep + 1 : cycleStep - 1) % recent.Count + recent.Count) % recent.Count;
+        Activate(recent[cycleStep], remember: false);
     }
 
     public void EndCycle()
@@ -189,27 +301,63 @@ public sealed class Workspace : IDisposable
         cycleStep = 0;
     }
 
-    // Ctrl + Page Up / Page Down: the previous or next tab in the strip, wrapping around.
+    // Ctrl + Page Up / Page Down: the previous or next tab in the active group's strip, wrapping around.
     public void ActivateNeighbor(bool next)
     {
-        if (ActiveTab is not { } active || Group.Tabs.Count < 2)
+        var tabs = ActiveGroup.Tabs;
+        if (ActiveTab is not { } active || tabs.Count < 2)
         {
             return;
         }
 
-        var index = (Group.IndexOf(active) + (next ? 1 : Group.Tabs.Count - 1)) % Group.Tabs.Count;
-        Activate(Group.Tabs[index]);
+        var index = (ActiveGroup.IndexOf(active) + (next ? 1 : tabs.Count - 1)) % tabs.Count;
+        Activate(tabs[index]);
     }
 
     public void Move(Tab tab, int index)
     {
-        Group.Move(tab, index);
+        GroupOf(tab).Move(tab, index);
         Changed?.Invoke();
+    }
+
+    // Moves a tab into a group's strip at a position (negative for the end), and shows it there. The group it
+    // leaves closes if that was its last tab.
+    public void MoveToGroup(Tab tab, TabGroup target, int index)
+    {
+        var source = GroupOf(tab);
+        if (source == target)
+        {
+            Move(tab, index);
+            Activate(tab);
+            return;
+        }
+
+        source.Remove(tab);
+        target.InsertAt(tab, index);
+        Activate(tab);
+        CloseGroupIfEmpty(source);
+    }
+
+    // Moves a tab into a new group on one side of a group, as when it's dropped on that edge.
+    public void MoveToNewGroup(Tab tab, TabGroup beside, SplitSide side)
+    {
+        var source = GroupOf(tab);
+        if (source == beside && source.Tabs.Count == 1)
+        {
+            return;
+        }
+
+        var added = new TabGroup();
+        Layout.Split(beside, added, side);
+        source.Remove(tab);
+        added.InsertAt(tab, -1);
+        Activate(tab);
+        CloseGroupIfEmpty(source);
     }
 
     public void SetPinned(Tab tab, bool isPinned)
     {
-        Group.SetPinned(tab, isPinned);
+        GroupOf(tab).SetPinned(tab, isPinned);
         Changed?.Invoke();
     }
 
@@ -218,36 +366,75 @@ public sealed class Workspace : IDisposable
     {
         if (tab.Document is { } note && tab.IsNote)
         {
-            Add(new Tab(TabKind.Note, notes.Hold(note)), tab);
+            Add(new Tab(TabKind.Note, notes.Hold(note)), GroupOf(tab), tab);
         }
     }
 
-    // Closes one tab, asking about unsaved changes if it's the note's last tab anywhere. False if cancelled.
+    // Project Settings is one tab per project, and the recovery tab one per app, so they can't be split.
+    public static bool CanSplit(Tab tab) => !IsOneOfAKind(tab);
+
+    private static bool IsOneOfAKind(Tab tab) => tab.Kind is TabKind.ProjectSettings or TabKind.Recovery;
+
+    // Opens the tab again in a new group on that side: another tab on the same note, or another new-tab page.
+    public void Split(Tab tab, SplitSide side)
+    {
+        if (!CanSplit(tab))
+        {
+            return;
+        }
+
+        var copy = tab.IsNote ? new Tab(TabKind.Note, notes.Hold(tab.Document!)) : new Tab(TabKind.NewTab, null);
+        var added = new TabGroup();
+        Layout.Split(GroupOf(tab), added, side);
+        Add(copy, added, after: null);
+    }
+
+    public void MoveDivider(LayoutSplit split, int index, double position, double minimumSize)
+    {
+        Layout.MoveDivider(split, index, position, minimumSize);
+        Changed?.Invoke();
+    }
+
+    public void EvenOut(LayoutSplit split, int index)
+    {
+        Layout.EvenOut(split, index);
+        Changed?.Invoke();
+    }
+
+    // Closes one tab, asking about unsaved changes if it's the note's last tab anywhere, or about the copies the
+    // recovery tab still lists. False if cancelled.
     public async Task<bool> CloseAsync(Tab tab)
     {
+        if (await AskAboutUnrestoredCopiesAsync([tab]) is not { } unrestored)
+        {
+            return false;
+        }
+
         if (IsLastHolder(tab) && tab.Document is { IsDirty: true } note)
         {
-            note.Dialogs = dialogs;
+            note.UseWindow(dialogs, dispatch);
             if (!await note.ConfirmDiscardAsync())
             {
                 return false;
             }
         }
 
+        await SettleUnrestoredCopiesAsync([tab], unrestored);
         Remove(tab);
         return true;
     }
 
-    // Closes several tabs at once, asking once about every note that would close with unsaved changes. False if
-    // cancelled, or if a note couldn't be saved; then nothing closes.
+    // Closes several tabs at once, asking once about every note that would close with unsaved changes, and about
+    // the recovery tab's copies. False if cancelled, or if a note couldn't be saved; then nothing closes.
     public async Task<bool> CloseAsync(IReadOnlyList<Tab> tabs)
     {
-        if (!await ConfirmClosingAsync(tabs))
+        if (await AskAboutUnrestoredCopiesAsync(tabs) is not { } unrestored || !await ConfirmClosingAsync(tabs))
         {
             return false;
         }
 
-        foreach (var tab in tabs)
+        await SettleUnrestoredCopiesAsync(tabs, unrestored);
+        foreach (var tab in tabs.Where(tab => FindGroup(tab) is not null))
         {
             Remove(tab);
         }
@@ -255,15 +442,16 @@ public sealed class Workspace : IDisposable
         return true;
     }
 
-    public Task<bool> CloseAllAsync() => CloseAsync(Group.Tabs.ToList());
+    // These close tabs in the given tab's group.
+    public Task<bool> CloseAllAsync(Tab of) => CloseAsync(GroupOf(of).Tabs.ToList());
 
-    public Task<bool> CloseOthersAsync(Tab keep) => CloseAsync(Group.Tabs.Where(tab => tab != keep).ToList());
+    public Task<bool> CloseOthersAsync(Tab keep) => CloseAsync(GroupOf(keep).Tabs.Where(tab => tab != keep).ToList());
 
-    public Task<bool> CloseToTheLeftAsync(Tab of) => CloseAsync(Group.Tabs.Take(Group.IndexOf(of)).ToList());
+    public Task<bool> CloseToTheLeftAsync(Tab of) => CloseAsync(GroupOf(of).Tabs.Take(GroupOf(of).IndexOf(of)).ToList());
 
-    public Task<bool> CloseToTheRightAsync(Tab of) => CloseAsync(Group.Tabs.Skip(Group.IndexOf(of) + 1).ToList());
+    public Task<bool> CloseToTheRightAsync(Tab of) => CloseAsync(GroupOf(of).Tabs.Skip(GroupOf(of).IndexOf(of) + 1).ToList());
 
-    public Task<bool> CloseUnpinnedAsync() => CloseAsync(Group.Tabs.Where(tab => !tab.IsPinned).ToList());
+    public Task<bool> CloseUnpinnedAsync(Tab of) => CloseAsync(GroupOf(of).Tabs.Where(tab => !tab.IsPinned).ToList());
 
     // Reopens the most recently closed tab whose note still exists.
     public async Task ReopenClosedTabAsync()
@@ -287,9 +475,9 @@ public sealed class Workspace : IDisposable
     // Saves every note with unsaved changes that this window shows. False if one wasn't saved.
     public async Task<bool> SaveAllAsync()
     {
-        foreach (var note in DirtyNotes(Group.Tabs))
+        foreach (var note in DirtyNotes(AllTabs))
         {
-            note.Dialogs = dialogs;
+            note.UseWindow(dialogs, dispatch);
             if (!await note.SaveOrSaveAsAsync())
             {
                 return false;
@@ -323,26 +511,108 @@ public sealed class Workspace : IDisposable
         }
     }
 
-    // Asks about every note this window would close with unsaved changes. True means go ahead.
-    public Task<bool> ConfirmCloseAsync() => ConfirmClosingAsync(Group.Tabs.ToList());
+    // Asks about every note this window would close with unsaved changes; a note another window also shows stays
+    // open there, so it isn't asked about. True means go ahead. Closing the last window ends the session, which keeps
+    // it for the next launch; closing any other window drops it from the session.
+    public async Task<bool> ConfirmCloseAsync()
+    {
+        if (!await ConfirmClosingAsync(AllTabs.ToList()))
+        {
+            return false;
+        }
 
+        if (windows.All.All(open => open == this))
+        {
+            await recorder.EndAsync();
+        }
+
+        return true;
+    }
+
+    // Asks, in this window, about every note any window would close with unsaved changes, as Exit closes them all,
+    // then ends the session.
+    public async Task<bool> ConfirmExitAsync()
+    {
+        if (!await ConfirmClosingAsync(windows.AllTabs.Concat(AllTabs).Distinct().ToList()))
+        {
+            return false;
+        }
+
+        await recorder.EndAsync();
+        return true;
+    }
+
+    // The copies the recovery tab lists, newest first.
+    public IReadOnlyList<RecoveryCopy> RecoveryCopies => notes.Recovery.Copies;
+
+    // The title a copy is listed under: its note's title, by the program's settings.
+    public string RecoveryCopyTitle(RecoveryCopy copy) =>
+        NoteTitle.For(copy.Text, copy.Key.NotePath, NoteSettings.Resolve(new SettingDefinitions(saving), userData.Settings, project: null).LowestTitleHeadingLevel);
+
+    // Opens a listed copy in a tab after the recovery tab, which closes once nothing is left in it.
+    public async Task RestoreAsync(RecoveryCopy copy, Tab recoveryTab)
+    {
+        await RestoreIntoTabAsync(copy, GroupOf(recoveryTab), recoveryTab);
+        CloseRecoveryTabIfEmpty(recoveryTab);
+    }
+
+    // Opens every listed copy, in list order, after the recovery tab.
+    public async Task RestoreAllAsync(Tab recoveryTab)
+    {
+        var group = GroupOf(recoveryTab);
+        var after = recoveryTab;
+        foreach (var copy in RecoveryCopies.ToList())
+        {
+            after = await RestoreIntoTabAsync(copy, group, after) ?? after;
+        }
+
+        CloseRecoveryTabIfEmpty(recoveryTab);
+    }
+
+    // Deletes a listed copy without asking, as removing a recent file does.
+    public async Task DiscardAsync(RecoveryCopy copy, Tab recoveryTab)
+    {
+        await TryDiscardAsync(copy);
+        Changed?.Invoke();
+        CloseRecoveryTabIfEmpty(recoveryTab);
+    }
+
+    // When the window closes, or its services end. A note this window shared with another window moves to that
+    // window, so its dialogs and file watching don't go to a window that's gone.
     public void Dispose()
     {
+        if (isDisposed)
+        {
+            return;
+        }
+
+        isDisposed = true;
+        window.Closed -= Dispose;
+        window.Activated -= OnWindowActivated;
         window.Deactivated -= OnWindowDeactivated;
         window.ConfirmClose = null;
         drops.Dropped -= OnFilesDropped;
-        foreach (var tab in Group.Tabs.ToList())
+        windows.Remove(this);
+        foreach (var tab in AllTabs.ToList())
         {
             Release(tab);
+            if (tab.Document is { } note && notes.HolderCount(note) > 0)
+            {
+                windows.All.FirstOrDefault(other => other.Shows(note))?.TakeOver(note);
+            }
         }
     }
 
-    private async Task<bool> OfferRecoveryAsync()
+    private bool Shows(NoteDocument note) => AllTabs.Any(tab => tab.IsNote && tab.Document == note);
+
+    private void TakeOver(NoteDocument note) => note.UseWindow(dialogs, dispatch);
+
+    // False if no copies were found, or they couldn't be read.
+    private async Task<bool> ListRecoveryCopiesAsync()
     {
-        RecoveryCopy? copy;
         try
         {
-            copy = await new RecoveryStore(userData.RecoveryFolder).NewestAsync();
+            await notes.Recovery.LoadAsync();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -350,27 +620,102 @@ public sealed class Workspace : IDisposable
             return false;
         }
 
-        if (copy is null)
-        {
-            return false;
-        }
-
-        var note = notes.CreateUntitled(dialogs, dispatch);
-        var title = NoteTitle.For(copy.Text, copy.Key.NotePath, note.Settings.LowestTitleHeadingLevel);
-        switch (FileDialogs.ToRestoreRecovery(await dialogs.ShowAsync(FileDialogs.RestoreRecovery(title, copy.SavedAt))))
-        {
-            case RecoveryAnswer.Restore:
-                await note.RestoreAsync(copy);
-                Show(note, page: null, after: null);
-                return true;
-            case RecoveryAnswer.Discard:
-                new RecoveryStore(userData.RecoveryFolder).Delete(copy.Key);
-                break;
-        }
-
-        notes.Release(note);
-        return false;
+        return RecoveryCopies.Count > 0;
     }
+
+    // Null if the copy is no longer listed, or its file couldn't be read.
+    private async Task<Tab?> RestoreIntoTabAsync(RecoveryCopy copy, TabGroup group, Tab after)
+    {
+        if (!notes.Recovery.Contains(copy) || await RestoreCopyAsync(copy, reportError: true) is not { } note)
+        {
+            return null;
+        }
+
+        var tab = new Tab(TabKind.Note, note);
+        Add(tab, group, after);
+        return tab;
+    }
+
+    // A listed copy as an open note, held once, and no longer listed. A copy of a file that's already open is
+    // restored as an untitled note, so neither writes over the other. Null if its file couldn't be read.
+    private async Task<NoteDocument?> RestoreCopyAsync(RecoveryCopy copy, bool reportError)
+    {
+        var isOpen = copy.Key.NotePath is { } path && notes.Find(path) is not null;
+        var note = notes.CreateUntitled(dialogs, dispatch);
+        try
+        {
+            await note.RestoreAsync(isOpen ? copy with { Key = copy.Key with { NotePath = null } } : copy);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            notes.Release(note);
+            logger.LogError(exception, "Couldn't restore a recovery copy.");
+            if (reportError)
+            {
+                await dialogs.ShowAsync(FileDialogs.Message("Couldn't Restore", $"\"{copy.Key.NotePath}\" couldn't be read: {exception.Message}"));
+            }
+
+            return null;
+        }
+
+        notes.Recovery.Take(copy);
+        return note;
+    }
+
+    private void CloseRecoveryTabIfEmpty(Tab recoveryTab)
+    {
+        if (RecoveryCopies.Count == 0 && FindGroup(recoveryTab) is not null)
+        {
+            Remove(recoveryTab);
+        }
+    }
+
+    // A copy whose files couldn't be deleted stays listed.
+    private async Task TryDiscardAsync(RecoveryCopy copy)
+    {
+        try
+        {
+            notes.Recovery.Discard(copy);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception, "Couldn't delete a recovery copy.");
+            await dialogs.ShowAsync(FileDialogs.Message("Couldn't Discard", $"The recovery copy couldn't be deleted: {exception.Message}"));
+        }
+    }
+
+    // Asked when the recovery tab closes while it lists copies; null if cancelled. Keep is the answer when there's
+    // nothing to ask.
+    private async Task<UnrestoredCopiesAnswer?> AskAboutUnrestoredCopiesAsync(IReadOnlyList<Tab> tabs)
+    {
+        if (RecoveryCopies.Count == 0 || !ClosesRecoveryTab(tabs))
+        {
+            return UnrestoredCopiesAnswer.Keep;
+        }
+
+        return FileDialogs.ToUnrestoredCopies(await dialogs.ShowAsync(FileDialogs.UnrestoredCopies()));
+    }
+
+    // Kept copies, and any that couldn't be deleted, stay on disk and are listed at the next start.
+    private async Task SettleUnrestoredCopiesAsync(IReadOnlyList<Tab> tabs, UnrestoredCopiesAnswer answer)
+    {
+        if (!ClosesRecoveryTab(tabs))
+        {
+            return;
+        }
+
+        if (answer == UnrestoredCopiesAnswer.Delete)
+        {
+            foreach (var copy in RecoveryCopies.ToList())
+            {
+                await TryDiscardAsync(copy);
+            }
+        }
+
+        notes.Recovery.Keep();
+    }
+
+    private static bool ClosesRecoveryTab(IReadOnlyList<Tab> tabs) => tabs.Any(tab => tab.Kind == TabKind.Recovery);
 
     private async Task<bool> ConfirmClosingAsync(IReadOnlyList<Tab> tabs)
     {
@@ -385,7 +730,7 @@ public sealed class Workspace : IDisposable
             case UnsavedChangesAnswer.Save:
                 foreach (var note in closing)
                 {
-                    note.Dialogs = dialogs;
+                    note.UseWindow(dialogs, dispatch);
                     if (!await note.SaveOrSaveAsAsync())
                     {
                         return false;
@@ -415,32 +760,36 @@ public sealed class Workspace : IDisposable
     private bool IsLastHolder(Tab tab) => tab.IsNote && notes.HolderCount(tab.Document!) == 1;
 
     // A note opened while a new-tab page is showing takes the page's place, as in a browser.
-    private void Show(NoteDocument note, Tab? page, Tab? after)
+    private void Show(NoteDocument note, Tab? page, Tab? after, TabGroup group)
     {
-        page ??= ActiveTab is { Kind: TabKind.NewTab } active ? active : null;
+        page ??= group.Active is { Kind: TabKind.NewTab } active ? active : null;
         var tab = new Tab(TabKind.Note, note);
-        if (page is { Kind: TabKind.NewTab } && Group.Contains(page))
+        if (page is { Kind: TabKind.NewTab } && group.Contains(page))
         {
             Watch(tab);
-            Group.Replace(page, tab);
+            group.Replace(page, tab);
             Activate(tab);
             return;
         }
 
-        Add(tab, after);
+        Add(tab, group, after);
     }
 
-    private void Add(Tab tab, Tab? after)
+    private void Add(Tab tab, TabGroup group, Tab? after)
     {
         Watch(tab);
-        Group.Insert(tab, after);
+        group.Insert(tab, after is not null && group.Contains(after) ? after : null);
         Activate(tab);
     }
 
     private void Activate(Tab tab, bool remember)
     {
         var previous = ActiveTab;
-        Group.Activate(tab, remember);
+        var group = GroupOf(tab);
+        ActiveGroup = group;
+        recentGroups.Remove(group);
+        recentGroups.Insert(0, group);
+        group.Activate(tab, remember);
         if (previous?.Document is { } left && left != tab.Document && previous.IsNote)
         {
             dispatch(left.SaveOnTabSwitchAsync);
@@ -448,41 +797,72 @@ public sealed class Workspace : IDisposable
 
         if (tab.Document is { } shown)
         {
-            shown.Dialogs = dialogs;
+            shown.UseWindow(dialogs, dispatch);
         }
 
         UpdateWindowTitle();
         Changed?.Invoke();
     }
 
-    private void Remove(Tab tab)
+    // A moved tab isn't remembered for Reopen Closed Tab, since it's still open.
+    private void Remove(Tab tab, bool rememberClosed = true)
     {
-        if (tab.Document?.NotePath is { } path && tab.Kind != TabKind.NewTab)
+        if (rememberClosed && tab.Document?.NotePath is { } path && tab.Kind != TabKind.NewTab)
         {
             closed.Push(new ClosedTab(tab.Kind, path));
         }
 
-        Group.Remove(tab);
+        var group = GroupOf(tab);
+        group.Remove(tab);
         Release(tab);
         if (tab is { IsNote: true, Document: { } note } && notes.HolderCount(note) == 0)
         {
             // Until projects can be opened, a Project Settings tab belongs to the note it was opened from.
-            foreach (var settings in Group.Tabs.Where(other => other.Kind == TabKind.ProjectSettings && other.Document == note).ToList())
+            foreach (var settings in AllTabs.Where(other => other.Kind == TabKind.ProjectSettings && other.Document == note).ToList())
             {
-                Group.Remove(settings);
+                var settingsGroup = GroupOf(settings);
+                settingsGroup.Remove(settings);
+                if (settingsGroup != group)
+                {
+                    CloseGroupIfEmpty(settingsGroup);
+                }
             }
         }
 
-        if (Group.Tabs.Count == 0)
-        {
-            NewTab();
-            return;
-        }
-
-        if (Group.Active is { } next)
+        CloseGroupIfEmpty(group);
+        if (ActiveGroup.Active is { } next)
         {
             Activate(next, remember: true);
         }
+    }
+
+    // An empty group closes, and the most recently used group left becomes active. The last group stays, showing a
+    // new-tab page.
+    private void CloseGroupIfEmpty(TabGroup group)
+    {
+        if (group.Tabs.Count > 0)
+        {
+            return;
+        }
+
+        if (Groups.Count == 1)
+        {
+            Add(new Tab(TabKind.NewTab, null), group, after: null);
+            return;
+        }
+
+        Layout.Remove(group);
+        recentGroups.Remove(group);
+        if (ActiveGroup == group)
+        {
+            ActiveGroup = recentGroups.FirstOrDefault(Groups.Contains) ?? Groups[0];
+            if (ActiveGroup.Active is { } shown)
+            {
+                Activate(shown, remember: true);
+            }
+        }
+
+        Changed?.Invoke();
     }
 
     // Only note tabs hold their note open; a Project Settings tab just refers to one.
@@ -515,9 +895,28 @@ public sealed class Workspace : IDisposable
         window.SetTitle((tab?.IsDirty == true ? UnsavedMarker : "") + (tab?.Title ?? Tab.NewTabTitle) + WindowTitleSuffix);
     }
 
+    // Recent files and the program's settings are shared by every window and may have changed in another one.
+    private void OnWindowActivated() => Changed?.Invoke();
+
+    // A tab moved from another window keeps its pin and placement, and its note's hold.
+    private void AddMoved(MovedTab movedTab)
+    {
+        var tab = new Tab(movedTab.Kind, movedTab.Document) { StartPlacement = movedTab.Placement };
+        if (movedTab.Document is { } note)
+        {
+            note.UseWindow(dialogs, dispatch);
+        }
+
+        Add(tab, ActiveGroup, after: null);
+        if (movedTab.IsPinned)
+        {
+            SetPinned(tab, true);
+        }
+    }
+
     private void OnWindowDeactivated() => dispatch(async () =>
     {
-        foreach (var note in Group.Tabs.Where(tab => tab.IsNote).Select(tab => tab.Document!).Distinct().ToList())
+        foreach (var note in AllTabs.Where(tab => tab.IsNote).Select(tab => tab.Document!).Distinct().ToList())
         {
             await note.SaveOnFocusLossAsync();
         }

@@ -6,11 +6,15 @@
 @inject DialogService Dialogs
 @inject IJSRuntime JS
 
-<div class="document-pane @(IsActive ? null : "hidden")" role="tabpanel" id="panel-@Tab.Id" aria-labelledby="tab-@Tab.Id">
+<div class="document-pane @(IsVisible ? null : "hidden")" style="@Style" role="tabpanel" id="panel-@Tab.Id" aria-labelledby="tab-@Tab.Id"
+     data-tab-id="@Tab.Id" @onmousedown="ActivateTab">
     @switch (Tab.Kind)
     {
         case TabKind.NewTab:
             <NewTabPage Tab="Tab" IsActive="IsActive" />
+            break;
+        case TabKind.Recovery:
+            <RecoveryPage Tab="Tab" IsActive="IsActive" />
             break;
         case TabKind.ProjectSettings:
             <ProjectSettingsPage Note="Note" OnClose="CloseAsync" />
@@ -25,7 +29,7 @@
                 </div>
             }
             <div class="document-body" style="--document-zoom: @Zoom.Scale.ToString(CultureInfo.InvariantCulture)" @ref="body">
-                <MarkdownEditor @ref="editor" Tab="Tab" Class="@(IsPreview ? "hidden" : null)" OnFollowLink="FollowLinkAsync" OnReady="EditorReady"
+                <MarkdownEditor @ref="editor" Tab="Tab" StartPlacement="startPlacement" Class="@(IsPreview ? "hidden" : null)" OnFollowLink="FollowLinkAsync" OnReady="EditorReady"
                                 FootnoteDeletionBehavior="Note.Settings.FootnoteDeletion" TableCellSeparator="Note.Settings.TableCellSeparator" />
                 @if (IsPreview)
                 {
@@ -48,15 +52,27 @@
     private bool focusAfterRender;
     private bool remeasureEditorAfterRender;
     private bool wasActive;
+    private bool wasVisible;
     private string? previewAnchorAfterRender;
     private string previewHtml = string.Empty;
     private bool isSpellcheckNoticeShown;
+    private TabPlacement? startPlacement;
+    private double? previewScrollAfterRender;
 
     [Parameter, EditorRequired]
     public Tab Tab { get; set; } = null!;
 
+    // Shown in its group: the group's active tab.
+    [Parameter]
+    public bool IsVisible { get; set; }
+
+    // The window's active tab, in the active group, which has focus.
     [Parameter]
     public bool IsActive { get; set; }
+
+    // Where the pane sits in the group area.
+    [Parameter]
+    public string? Style { get; set; }
 
     [Parameter]
     public EventCallback OnModeChanged { get; set; }
@@ -77,21 +93,62 @@
             Note.Changed += OnNoteChanged;
             Note.NoteLoaded += OnNoteLoaded;
             Note.SpellcheckSettingChanged += OnSpellcheckSettingChanged;
+            StartAtPlacement();
         }
 
         await OnRegistered.InvokeAsync(this);
     }
 
-    // A tab that comes into view takes focus, and its editor measures itself again (it can't while hidden).
+    // A tab moved from another window, or reopened from the session, starts where it was, in the same mode.
+    private void StartAtPlacement()
+    {
+        startPlacement = Tab.StartPlacement;
+        Tab.StartPlacement = null;
+        if (startPlacement is { IsPreview: true } placement)
+        {
+            IsPreview = true;
+            previewHtml = Renderer.RenderHtml(Note.Text.Text, Note.NotePath);
+            previewScrollAfterRender = placement.PreviewScrollTop;
+        }
+    }
+
+    // Where this tab is, for Move to New Window and the session. Null for a page other than a note, or before its editor exists.
+    public async Task<TabPlacement?> GetPlacementAsync()
+    {
+        if (!Tab.IsNote || editor is null || await editor.GetPlacementAsync() is not { } placement)
+        {
+            return null;
+        }
+
+        var previewScrollTop = previewScrollAfterRender ?? (IsPreview && previewModule is not null ? await previewModule.InvokeAsync<double>("scrollTopOf", preview) : 0);
+        return new TabPlacement(placement.Anchor, placement.Head, placement.Top, IsPreview, previewScrollTop);
+    }
+
+    // A tab that comes into view measures its editor again (it can't while hidden), and one that becomes the active
+    // tab takes focus.
     protected override void OnParametersSet()
     {
-        if (IsActive && !wasActive)
+        if (IsVisible && !wasVisible)
         {
-            focusAfterRender = true;
             remeasureEditorAfterRender = true;
         }
 
+        if (IsActive && !wasActive)
+        {
+            focusAfterRender = true;
+        }
+
+        wasVisible = IsVisible;
         wasActive = IsActive;
+    }
+
+    // Clicking in a pane of another group makes that group active; focus moving into one does too (see tabs.js).
+    private void ActivateTab()
+    {
+        if (Workspace.ActiveTab != Tab)
+        {
+            Workspace.Activate(Tab);
+        }
     }
 
     // The project or program setting changed, but a note with its own, different setting keeps it; the notice says
@@ -164,7 +221,7 @@
 
     private async Task ShowPendingHeadingAsync()
     {
-        if (IsActive && editor is { IsReady: true } && Tab.HeadingToShow is { } heading)
+        if (IsVisible && editor is { IsReady: true } && Tab.HeadingToShow is { } heading)
         {
             Tab.HeadingToShow = null;
             await ShowHeadingAsync(heading);
@@ -252,7 +309,7 @@
     {
         if (!Tab.IsNote)
         {
-            return EditorState.Unavailable with { IsOtherPage = true };
+            return EditorState.Unavailable with { IsOtherPage = true, CanSplit = Workspace.CanSplit(Tab) };
         }
 
         var snapshot = editor is null ? null : await editor.SnapshotAsync();
@@ -270,13 +327,20 @@
             previewLinks = await previewModule.InvokeAsync<IJSObjectReference>("registerPreviewLinks", body, selfReference);
         }
 
+        // A hidden preview can't scroll, so a tab reopened behind another waits until it's shown.
+        if (previewScrollAfterRender is { } scrollTop && IsPreview && IsVisible && previewModule is not null)
+        {
+            previewScrollAfterRender = null;
+            await previewModule.InvokeVoidAsync("scrollTo", preview, scrollTop);
+        }
+
         if (previewAnchorAfterRender is { } anchor && IsPreview && previewModule is not null)
         {
             previewAnchorAfterRender = null;
             await previewModule.InvokeAsync<bool>("scrollToAnchor", preview, anchor);
         }
 
-        if (editor is not { IsReady: true } || !IsActive)
+        if (editor is not { IsReady: true } || !IsVisible)
         {
             return;
         }
@@ -287,7 +351,7 @@
             await editor.RemeasureAsync();
         }
 
-        if (focusAfterRender)
+        if (focusAfterRender && IsActive)
         {
             focusAfterRender = false;
             if (IsPreview)

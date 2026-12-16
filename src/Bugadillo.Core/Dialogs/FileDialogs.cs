@@ -14,10 +14,16 @@ public enum OutsideChangeAnswer
     KeepMine,
 }
 
-public enum RecoveryAnswer
+public enum UnrestoredCopiesAnswer
 {
-    Restore,
-    Discard,
+    Delete,
+    Keep,
+}
+
+public enum OtherChangesAnswer
+{
+    Save,
+    SaveAs,
 }
 
 // The answer to a line-ending question, and whether to stop asking it.
@@ -38,8 +44,8 @@ public static class FileDialogs
     private const string Default = "default";
     private const string Reload = "reload";
     private const string KeepMine = "keepMine";
-    private const string Restore = "restore";
-    private const string Discard = "discard";
+    private const string Delete = "delete";
+    private const string SaveAs = "saveAs";
     private const string Ok = "ok";
     private const string SaveFirst = "saveFirst";
 
@@ -111,15 +117,31 @@ public static class FileDialogs
     public static OutsideChangeAnswer ToOutsideChange(DialogResult? result) =>
         result?.Choice == Reload ? OutsideChangeAnswer.Reload : OutsideChangeAnswer.KeepMine;
 
-    public static DialogRequest RestoreRecovery(string title, DateTimeOffset savedAt) => new(
-        "Recover Unsaved Work",
-        $"Bugadillo didn't close normally. There are unsaved changes to \"{title}\" from {savedAt.LocalDateTime:g}. Restore them?",
-        [new(Restore, "Restore", IsDefault: true), new(Discard, "Discard")]);
+    // Asked when the recovery tab closes while it still lists copies. Kept copies are listed again at the next start.
+    // Keep comes first, where the focus starts, so Enter doesn't delete anything.
+    public static DialogRequest UnrestoredCopies() => new(
+        "What do you want to do with recovered files?",
+        null,
+        [new(Keep, "Keep for Next Time", IsDefault: true), new(Delete, "Delete Them")],
+        Layout: DialogLayout.Links);
 
-    public static RecoveryAnswer? ToRestoreRecovery(DialogResult? result) => result?.Choice switch
+    public static UnrestoredCopiesAnswer? ToUnrestoredCopies(DialogResult? result) => result?.Choice switch
     {
-        Restore => RecoveryAnswer.Restore,
-        Discard => RecoveryAnswer.Discard,
+        Delete => UnrestoredCopiesAnswer.Delete,
+        Keep => UnrestoredCopiesAnswer.Keep,
+        _ => null,
+    };
+
+    // Saving a note while the recovery tab lists a copy of it with other text.
+    public static DialogRequest ListedCopyHasOtherChanges() => OtherChanges("A Recovery Copy of This Note Has Other Changes");
+
+    // Saving a restored copy over a file that was saved after the copy was written.
+    public static DialogRequest FileChangedAfterCopy() => OtherChanges("The File Changed After This Recovery Copy");
+
+    public static OtherChangesAnswer? ToOtherChanges(DialogResult? result) => result?.Choice switch
+    {
+        Save => OtherChangesAnswer.Save,
+        SaveAs => OtherChangesAnswer.SaveAs,
         _ => null,
     };
 
@@ -130,7 +152,17 @@ public static class FileDialogs
 
     public static bool ToSaveFirst(DialogResult? result) => result?.Choice == SaveFirst;
 
+    // Notes the session named that no longer exist, listed after the session reopens.
+    public static DialogRequest CouldNotReopen(IReadOnlyList<string> paths) =>
+        new("Some Files Couldn't Be Reopened", null, [new(Ok, "OK", IsDefault: true)], Items: paths);
+
     public static DialogRequest Message(string title, string message) => new(title, message, [new(Ok, "OK", IsDefault: true)]);
+
+    private static DialogRequest OtherChanges(string title) => new(
+        title,
+        null,
+        [new(Save, "Save", IsDefault: true), new(SaveAs, "Save As...")],
+        Layout: DialogLayout.Links);
 
     private static string Name(LineEnding ending) => ending == LineEnding.CrLf ? "CRLF" : "LF";
 }

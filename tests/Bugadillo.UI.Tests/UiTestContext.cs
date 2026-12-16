@@ -5,6 +5,7 @@ using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Spelling;
 using Bugadillo.Core.Tabs;
@@ -62,6 +63,13 @@ public abstract class UiTestContext : BunitContext
         Services.AddSingleton<IFileWatcher>(Watcher);
         Services.AddSingleton<IFileDrops>(Drops);
         Services.AddSingleton<OpenNotes>();
+        Services.AddSingleton<OpenWindows>();
+        Services.AddSingleton(new SessionSettings());
+        Services.AddSingleton(SessionFile.In(UserFolder.Path));
+        Services.AddSingleton(new SessionRestore(null, reopenFiles: false));
+        Services.AddSingleton<SessionRecorder>();
+        Services.AddSingleton<IWindowOpener>(Opener);
+        Services.AddScoped<WindowConnection>();
         Services.AddScoped<Workspace>();
         Services.AddSingleton<IShellLauncher>(Shell);
         Services.AddScoped<LinkFollower>();
@@ -85,6 +93,8 @@ public abstract class UiTestContext : BunitContext
     protected FakeFileWatcher Watcher { get; } = new();
 
     protected FakeFileDrops Drops { get; } = new();
+
+    protected FakeWindowOpener Opener { get; } = new();
 
     protected FakeShellLauncher Shell { get; } = new();
 

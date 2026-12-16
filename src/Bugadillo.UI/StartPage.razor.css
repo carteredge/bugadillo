@@ -1,0 +1,57 @@
+/* A page shown in a tab in place of a note: the new-tab page and the recovery tab. Auto margins center the content,
+   and fall back to the top when the window is too small, so it scrolls. Its links, headings, and lists come from the
+   pages using it, so they're styled through ::deep. */
+.start-page {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 1.5rem;
+}
+
+.start-page-content {
+    width: 100%;
+    max-width: 32rem;
+    margin: auto;
+}
+
+.start-page-content > ::deep :last-child {
+    margin-bottom: 0;
+}
+
+.start-page-content ::deep .start-page-list {
+    margin: 0 0 1.5rem;
+    padding: 0;
+    list-style: none;
+}
+
+.start-page-content ::deep .start-page-heading {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted-text);
+}
+
+.start-page-content ::deep .start-page-link {
+    display: inline-flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    max-width: 100%;
+    padding: 0.25rem 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.start-page-content ::deep .start-page-link:hover:not(:disabled),
+.start-page-content ::deep .start-page-link:focus-visible {
+    text-decoration: underline;
+}
+
+.start-page-content ::deep .start-page-link:disabled {
+    color: var(--muted-text);
+    cursor: default;
+}

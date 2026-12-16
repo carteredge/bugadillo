@@ -1,0 +1,67 @@
+.file-list-item {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.file-list-item > .start-page-link {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Like a tab's ✕, it shows while its row is hovered or has focus. */
+.file-list-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: var(--muted-text);
+    cursor: pointer;
+    visibility: hidden;
+}
+
+.file-list-item:hover .file-list-remove,
+.file-list-item:focus-within .file-list-remove {
+    visibility: visible;
+}
+
+.file-list-remove:hover {
+    background: var(--control-background);
+    color: var(--text);
+}
+
+.file-list-remove ::deep .file-list-remove-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+}
+
+.file-list-name {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.file-list-time {
+    flex: none;
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+/* Right to left puts the ellipsis at the start, so a long folder shows its end. The bdi inside keeps the path's
+   own left-to-right order. */
+.file-list-folder {
+    direction: rtl;
+    overflow: hidden;
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

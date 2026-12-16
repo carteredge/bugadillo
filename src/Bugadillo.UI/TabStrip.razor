@@ -1,12 +1,11 @@
 @implements IAsyncDisposable
 @inject Workspace Workspace
-@inject EditorSettings Settings
 @inject IJSRuntime JS
 
-<div class="tab-strip" role="tablist" aria-label="Open tabs" @ref="strip">
-    @foreach (var tab in Workspace.Group.Tabs)
+<div class="tab-strip @(IsActiveGroup ? null : "inactive-group")" role="tablist" aria-label="Open tabs" data-group-id="@Group.Id" @ref="strip">
+    @foreach (var tab in Group.Tabs)
     {
-        var isActive = tab == Workspace.ActiveTab;
+        var isActive = tab == Group.Active;
         <div @key="tab.Id" id="tab-@tab.Id" class="@TabClass(tab, isActive)" role="tab" data-tab-id="@tab.Id"
              aria-selected="@(isActive ? "true" : "false")" aria-controls="panel-@tab.Id"
              title="@(tab.Document?.NotePath ?? tab.Title)"
@@ -31,19 +30,24 @@
         </div>
     }
 </div>
-<div class="tab-drop-indicator" aria-hidden="true" @ref="dropIndicator"></div>
 <ContextMenu @ref="contextMenu" OnCommand="OnCommand" />
 
 @code {
     private const string ModulePath = "./_content/Bugadillo.UI/tabs.js";
 
     private ElementReference strip;
-    private ElementReference dropIndicator;
     private ContextMenu? contextMenu;
     private IJSObjectReference? module;
     private IJSObjectReference? registration;
     private DotNetObjectReference<TabStrip>? selfReference;
     private Tab? shownActive;
+
+    [Parameter, EditorRequired]
+    public TabGroup Group { get; set; } = null!;
+
+    // Only the active group's active tab is marked as the window's current tab.
+    [Parameter]
+    public bool IsActiveGroup { get; set; } = true;
 
     // Commands from the tab menu, which name their tab.
     [Parameter]
@@ -58,19 +62,21 @@
 
     private void OpenMenu(Tab tab, MouseEventArgs args)
     {
-        var menu = ContextMenus.Tab(tab.Id, tab.IsPinned, tab.IsNote);
-        contextMenu?.Open(menu, args.ClientX, args.ClientY, fromKeyboard: false, item => !item.IsPlaceholder);
+        var menu = ContextMenus.Tab(tab.Id, tab.IsPinned);
+        var state = new TabMenuState(tab.IsNote, Workspace.CanSplit(tab), Workspace.CanMoveToNewWindow(tab));
+        contextMenu?.Open(menu, args.ClientX, args.ClientY, fromKeyboard: false, item => ContextMenus.IsTabItemEnabled(item, state));
     }
 
     [JSInvokable]
-    public void NewTabAtEnd() => Workspace.NewTab(atEnd: true);
+    public void NewTabAtEnd() => Workspace.NewTabAtEnd(Group);
 
+    // A middle click; pinned tabs, which have no close button, stay open.
     [JSInvokable]
-    public void MoveTab(string tabId, int index)
+    public async Task CloseTab(string tabId)
     {
-        if (Workspace.Group.Tabs.FirstOrDefault(tab => tab.Id == tabId) is { } tab)
+        if (Group.Tabs.FirstOrDefault(tab => tab.Id == tabId) is { IsPinned: false } tab)
         {
-            Workspace.Move(tab, index);
+            await Workspace.CloseAsync(tab);
         }
     }
 
@@ -80,12 +86,12 @@
         {
             selfReference = DotNetObjectReference.Create(this);
             module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            registration = await module.InvokeAsync<IJSObjectReference>("registerTabStrip", strip, dropIndicator, selfReference, Settings.DragThresholdPixels);
+            registration = await module.InvokeAsync<IJSObjectReference>("registerTabStrip", strip, selfReference);
         }
 
-        if (registration is not null && shownActive != Workspace.ActiveTab)
+        if (registration is not null && shownActive != Group.Active)
         {
-            shownActive = Workspace.ActiveTab;
+            shownActive = Group.Active;
             await registration.InvokeVoidAsync("scrollToActive");
         }
     }

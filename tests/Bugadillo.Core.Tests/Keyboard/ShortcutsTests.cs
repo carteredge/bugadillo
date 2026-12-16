@@ -76,10 +76,26 @@ public sealed class ShortcutsTests
         Assert.All(zoomIn, binding => Assert.True(binding.Control && !binding.Shift && !binding.Alt));
         Assert.Equal(
             [
-                Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, Commands.Save, Commands.SaveAll, Commands.NewTab, Commands.CloseTab,
+                Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, Commands.Save, Commands.SaveAll, Commands.NewTab, Commands.NewWindow, Commands.CloseTab,
                 Commands.ReopenClosedTab, Commands.NextTab, Commands.PreviousTab, Commands.NextRecentTab, Commands.PreviousRecentTab,
+                Commands.SplitRight, .. Commands.FocusGroups,
+                Commands.FocusGroupLeft, Commands.FocusGroupRight, Commands.FocusGroupAbove, Commands.FocusGroupBelow,
             ],
             Shortcuts.ApplicationBindings().Select(binding => binding.Command).Distinct());
+    }
+
+    [Fact]
+    public void GroupShortcuts_SplitWithCtrlBackslash_FocusWithCtrlNumbers_AndCtrlKArrows()
+    {
+        Assert.Equal(@"Ctrl+\", Shortcuts.LabelFor(Commands.SplitRight));
+        Assert.Equal("Ctrl+Shift+N", Shortcuts.LabelFor(Commands.NewWindow));
+        Assert.Equal(["Ctrl+1", "Ctrl+8"], new[] { Commands.FocusGroup1, Commands.FocusGroup8 }.Select(Shortcuts.LabelFor));
+        Assert.Equal("Ctrl+K Left", Shortcuts.LabelFor(Commands.FocusGroupLeft));
+
+        var below = Shortcuts.ApplicationBindings().Where(binding => binding.Command == Commands.FocusGroupBelow).ToList();
+        Assert.Equal([("ArrowDown", false), ("ArrowDown", true)], below.Select(binding => (binding.Key, binding.Control)));
+        Assert.All(below, binding => Assert.Equal(new ApplicationKeyChord("k", Control: true, Shift: false, Alt: false), binding.Prefix));
+        Assert.Null(Shortcuts.ApplicationBindings().First(binding => binding.Command == Commands.SplitRight).Prefix);
     }
 
     [Fact]

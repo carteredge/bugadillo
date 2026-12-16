@@ -13,8 +13,9 @@ Review concept.md, plan.md, and retro.md. Complete the task. Once code is create
 - [x] Add file handling (create/open/save functionality).
 - [x] Add spellcheck.
 - [x] Add tabs.
-- [ ] Add split tab groups and dragging tabs between them.
-- [ ] Add multiple windows: New Window, Move to New Window, one dialog listing unsaved notes, and Exit closing every window.
+- [x] Add split tab groups and dragging tabs between them.
+- [x] Add multiple windows: New Window, Move to New Window, one dialog listing unsaved notes, and Exit closing every window.
+- [x] Add session restore: reopen the windows and their tabs at launch (the "Reopen files on start" setting), restart registration, and virtual desktops (see plan.md).
 - [ ] Create project explorer panel and add `open folder` functionality.
 - [ ] Add link hint text.
 - [ ] Add bread crumbs.

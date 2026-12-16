@@ -1,0 +1,87 @@
+/* Every part of every group is placed absolutely from the layout's fractions (see design.md, "Split groups"), so a
+   tab's pane stays in one place in the page whichever group shows it. */
+.group-area {
+    --tab-strip-height: 2rem;
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.group-strip {
+    position: absolute;
+    height: var(--tab-strip-height);
+    border-bottom: 1px solid var(--border);
+    box-sizing: border-box;
+}
+
+.group-frame {
+    position: absolute;
+    pointer-events: none;
+}
+
+.group-area ::deep .document-pane {
+    position: absolute;
+}
+
+/* The visible line is 1px; the wider box around it is what the pointer grabs. The divider holds the pointer while
+   dragged (tabs.js), so its cursor stays when the pointer gets ahead of the line. */
+.group-divider {
+    position: absolute;
+    z-index: 5;
+}
+
+.group-divider.row {
+    margin-left: -3px;
+    padding: 0 3px;
+    cursor: ew-resize;
+}
+
+.group-divider.column {
+    margin-top: -3px;
+    padding: 3px 0;
+    cursor: ns-resize;
+}
+
+.group-divider::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--border);
+}
+
+.group-divider.row::before {
+    width: 1px;
+}
+
+.group-divider.column::before {
+    height: 1px;
+}
+
+.group-divider:hover::before {
+    background: var(--selection-accent-border);
+}
+
+.tab-drop-indicator,
+.group-drop-shade {
+    display: none;
+    position: fixed;
+    z-index: 99;
+    pointer-events: none;
+}
+
+.tab-drop-indicator {
+    margin-left: -1px;
+    background: var(--selection-accent-border);
+}
+
+.group-drop-shade {
+    background: var(--selection-accent-border);
+    opacity: 0.2;
+}
+
+.tab-drop-indicator.shown,
+.group-drop-shade.shown {
+    display: block;
+}

@@ -496,7 +496,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
 
         harness.UserData.Settings.Set(SettingDefinitions.SaveOnTabSwitch, "false");
         note.ApplySettings();
-        harness.Workspace.Activate(harness.Workspace.Group.Tabs[0]);
+        harness.Workspace.Activate(harness.Workspace.ActiveGroup.Tabs[0]);
         Type(note, "c");
         harness.Workspace.NewTab();
         await harness.SettleAsync();

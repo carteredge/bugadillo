@@ -8,7 +8,7 @@ namespace Bugadillo.Core.Documents;
 
 // One open note: its text (shared by every tab showing it), its file, Auto Save, recovery copies, outside
 // changes, and the settings that apply to it. Methods run on the UI's thread; the file watcher and timer reach it
-// through the dispatcher it's given. Dialogs show in the window it was last used in.
+// through the dispatcher of the window it was last used in, where its dialogs show too.
 public sealed class NoteDocument : IDisposable
 {
     public const string ProjectFileName = "project.bdproj";
@@ -19,13 +19,16 @@ public sealed class NoteDocument : IDisposable
     private readonly SavingSettings saving;
     private readonly UserData userData;
     private readonly RecoveryStore recovery;
+    private readonly RecoveryList listedCopies;
     private readonly TimeProvider clock;
     private readonly ILogger logger;
-    private readonly Func<Func<Task>, Task> dispatch;
+    private Func<Func<Task>, Task> dispatch;
     private readonly ITimer dueTimer;
 
     private IDisposable? watch;
-    private RecoveryKey recoveryKey = RecoveryKey.ForUntitled();
+    private RecoveryKey recoveryKey = RecoveryKey.For(null);
+    private bool savesOverListedCopy;
+    private bool fileChangedAfterCopy;
     private TextFileContent? diskContent;
     private LineEnding? chosenLineEnding;
     private bool checkingDisk;
@@ -39,6 +42,7 @@ public sealed class NoteDocument : IDisposable
         IFileWatcher watcher,
         SavingSettings saving,
         UserData userData,
+        RecoveryList listedCopies,
         TimeProvider clock,
         ILogger logger,
         Func<Func<Task>, Task> dispatch)
@@ -48,6 +52,7 @@ public sealed class NoteDocument : IDisposable
         this.watcher = watcher;
         this.saving = saving;
         this.userData = userData;
+        this.listedCopies = listedCopies;
         this.clock = clock;
         this.logger = logger;
         this.dispatch = dispatch;
@@ -55,7 +60,7 @@ public sealed class NoteDocument : IDisposable
         recovery = new RecoveryStore(userData.RecoveryFolder);
         Settings = NoteSettings.Resolve(definitions, userData.Settings, project: null);
         Scheduler = new SaveScheduler(Settings.Delay, Settings.MaximumInterval);
-        dueTimer = clock.CreateTimer(_ => dispatch(RunDueWorkAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        dueTimer = clock.CreateTimer(_ => this.dispatch(RunDueWorkAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Text = new SharedText("");
         Text.Edited += Edited;
     }
@@ -71,7 +76,14 @@ public sealed class NoteDocument : IDisposable
     public event Action? SpellcheckSettingChanged;
 
     // The window whose dialogs this note uses: the one it was last shown in.
-    public DialogService Dialogs { get; set; }
+    public DialogService Dialogs { get; private set; }
+
+    // Dialogs, and the work its file watcher and timer start, go to this window from now on.
+    public void UseWindow(DialogService dialogs, Func<Func<Task>, Task> windowDispatch)
+    {
+        Dialogs = dialogs;
+        dispatch = windowDispatch;
+    }
 
     public SharedText Text { get; }
 
@@ -80,6 +92,9 @@ public sealed class NoteDocument : IDisposable
     public string Title { get; private set; } = NoteTitle.Untitled;
 
     public bool IsDirty { get; private set; }
+
+    // The ID of this opening's recovery copy, which the session records so a crash can bring the changes back.
+    public string RecoveryId => recoveryKey.Id;
 
     public bool IsReadOnly { get; private set; }
 
@@ -116,7 +131,7 @@ public sealed class NoteDocument : IDisposable
         }
         else if (CanAutoSave)
         {
-            await SaveToAsync(NotePath!, text, askAboutLineEndings: true);
+            await SaveInPlaceAsync(text);
         }
         else if (Settings.RecoveryCopies)
         {
@@ -124,8 +139,9 @@ public sealed class NoteDocument : IDisposable
         }
     }
 
-    // Reads a note from disk into this document. False if it couldn't be read.
-    public async Task<bool> OpenAsync(string path)
+    // Reads a note from disk into this document. False if it couldn't be read. A note reopened from the session
+    // doesn't change the recent files.
+    public async Task<bool> OpenAsync(string path, bool rememberRecent = true)
     {
         TextFileContent content;
         try
@@ -143,7 +159,11 @@ public sealed class NoteDocument : IDisposable
         Text.Load(content.Text);
         ShowNote(path, content);
         await ReloadProjectAsync();
-        await RememberRecentFilesAsync(RecentItems.Add(RecentFiles, path, saving.RecentItemLimit));
+        if (rememberRecent)
+        {
+            await RememberRecentFilesAsync(RecentItems.Add(RecentFiles, path, saving.RecentItemLimit));
+        }
+
         if (!content.IsValidUtf8)
         {
             await Dialogs.ShowAsync(FileDialogs.Message("Opened Read-Only",
@@ -153,7 +173,8 @@ public sealed class NoteDocument : IDisposable
         return true;
     }
 
-    // Loads a recovery copy left by a crash. The note counts as unsaved unless the copy matches the file.
+    // Loads a recovery copy left by a crash. The note counts as unsaved unless the copy matches the file. If the file
+    // was saved after the copy was written, the first save asks first.
     public async Task RestoreAsync(RecoveryCopy copy)
     {
         var path = copy.Key.NotePath;
@@ -166,6 +187,7 @@ public sealed class NoteDocument : IDisposable
         Text.Load(copy.Text);
         ShowNote(path, content);
         recoveryKey = copy.Key;
+        fileChangedAfterCopy = content is not null && File.GetLastWriteTimeUtc(path!) > copy.SavedAt.UtcDateTime;
         await ReloadProjectAsync();
         if (content is null)
         {
@@ -193,7 +215,7 @@ public sealed class NoteDocument : IDisposable
             return await SaveAsAsync();
         }
 
-        return await SaveToAsync(NotePath, Text.Text, askAboutLineEndings: true);
+        return await SaveInPlaceAsync(Text.Text);
     }
 
     public async Task<bool> SaveAsAsync()
@@ -220,7 +242,8 @@ public sealed class NoteDocument : IDisposable
         if (!isSameFile)
         {
             DeleteRecoveryCopy(recoveryKey);
-            recoveryKey = RecoveryKey.ForNote(path);
+            recoveryKey = RecoveryKey.For(path);
+            savesOverListedCopy = false;
             NotePath = path;
             IsReadOnly = false;
             await ReloadProjectAsync();
@@ -253,6 +276,10 @@ public sealed class NoteDocument : IDisposable
 
     // Saves with Save As when Save can't be used. True when the note was saved.
     public Task<bool> SaveOrSaveAsAsync() => IsReadOnly ? SaveAsAsync() : SaveAsync();
+
+    // A recovery copy of the unsaved changes as they are now, for when there's no time to wait for the next one, such
+    // as Windows ending the session. Null when there's nothing unsaved, or recovery copies are off.
+    public RecoveryCopy? UnsavedCopy() => IsDirty && Settings.RecoveryCopies ? new RecoveryCopy(recoveryKey, Text.Text, clock.GetUtcNow()) : null;
 
     // The note is closing without its changes, so its recovery copy goes too.
     public void DiscardChanges() => DeleteRecoveryCopy(recoveryKey);
@@ -375,13 +402,49 @@ public sealed class NoteDocument : IDisposable
         chosenLineEnding = null;
         IsReadOnly = content is { IsValidUtf8: false };
         Project = null;
-        recoveryKey = path is null ? RecoveryKey.ForUntitled() : RecoveryKey.ForNote(path);
+        recoveryKey = RecoveryKey.For(path);
+        savesOverListedCopy = false;
+        fileChangedAfterCopy = false;
         Scheduler.Written();
         IsDirty = false;
         titleText = content?.Text ?? "";
         Watch();
         ApplySettings();
         NoteLoaded?.Invoke();
+    }
+
+    // Saves to the note's own file, asking first when the save would leave other changes behind. Save As keeps both.
+    private async Task<bool> SaveInPlaceAsync(string text)
+    {
+        if (OtherChangesAlert(text) is { } alert)
+        {
+            switch (FileDialogs.ToOtherChanges(await Dialogs.ShowAsync(alert)))
+            {
+                case OtherChangesAnswer.SaveAs:
+                    return await SaveAsAsync();
+                case null:
+                    return false;
+            }
+
+            if (!fileChangedAfterCopy)
+            {
+                savesOverListedCopy = true;
+            }
+        }
+
+        return await SaveToAsync(NotePath!, text, askAboutLineEndings: true);
+    }
+
+    // A restored copy whose file was saved after it was written, until the first save. Otherwise a copy of this note
+    // in the recovery tab with other text, until the user chooses to save over it once.
+    private DialogRequest? OtherChangesAlert(string text)
+    {
+        if (fileChangedAfterCopy)
+        {
+            return FileDialogs.FileChangedAfterCopy();
+        }
+
+        return !savesOverListedCopy && listedCopies.HasOtherChanges(NotePath!, text) ? FileDialogs.ListedCopyHasOtherChanges() : null;
     }
 
     private async Task<bool> SaveToAsync(string path, string text, bool askAboutLineEndings)
@@ -407,6 +470,7 @@ public sealed class NoteDocument : IDisposable
         diskContent = new TextFileContent(text, ending == LineEnding.CrLf ? DetectedLineEndings.CrLf : DetectedLineEndings.Lf, diskContent?.HasByteOrderMark ?? false, IsValidUtf8: true);
         Text.MarkSaved(text);
         DeleteRecoveryCopy(recoveryKey);
+        fileChangedAfterCopy = false;
         Scheduler.Written();
         UpdateTitle(text);
         SetDirty(Text.IsDirty);

@@ -76,6 +76,7 @@
     private IJSObjectReference? focusModule;
     private IJSObjectReference? layoutModule;
     private IJSObjectReference? capturedFocus;
+    private IJSObjectReference? heldFocus;
     private IJSObjectReference? checkboxRowFit;
     private DialogRequest? shown;
     private bool focusAfterRender;
@@ -118,6 +119,7 @@
         {
             shown = null;
             await StopFittingCheckboxRowAsync();
+            await ReleaseFocusAsync();
             await RestoreFocusAsync();
         }
 
@@ -157,6 +159,16 @@
         }
     }
 
+    private async Task ReleaseFocusAsync()
+    {
+        if (heldFocus is not null)
+        {
+            await heldFocus.InvokeVoidAsync("dispose");
+            await heldFocus.DisposeAsync();
+            heldFocus = null;
+        }
+    }
+
     private async Task RestoreFocusAsync()
     {
         if (capturedFocus is not null)
@@ -179,6 +191,8 @@
             }
 
             await focusModule.InvokeVoidAsync("focusFirst", [element, .. FirstFocusSelectors]);
+            await ReleaseFocusAsync();
+            heldFocus = await focusModule.InvokeAsync<IJSObjectReference>("holdFocus", element, capturedFocus);
         }
     }
 
@@ -188,6 +202,7 @@
         try
         {
             await StopFittingCheckboxRowAsync();
+            await ReleaseFocusAsync();
             if (capturedFocus is not null)
             {
                 await capturedFocus.DisposeAsync();

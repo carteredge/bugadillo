@@ -1,0 +1,39 @@
+@inject Workspace Workspace
+
+<StartPage Label="Recovery">
+    <h2 class="start-page-heading">Unsaved Work</h2>
+    <FileList Entries="Entries" RemoveLabel="Discard"
+              OnChoose="entry => Workspace.RestoreAsync((RecoveryCopy)entry.Key, Tab)"
+              OnRemove="entry => Workspace.DiscardAsync((RecoveryCopy)entry.Key, Tab)" />
+    <button type="button" class="start-page-link" @ref="restoreAll" @onclick="() => Workspace.RestoreAllAsync(Tab)">Restore All</button>
+</StartPage>
+
+@code {
+    private ElementReference restoreAll;
+    private bool wasActive;
+
+    // The recovery tab this is; it closes once its last copy is restored or discarded.
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = null!;
+
+    [Parameter]
+    public bool IsActive { get; set; }
+
+    // A saved note's copy shows its folder, and its full path as the tooltip; an untitled one shows only its title.
+    private IReadOnlyList<FileListEntry> Entries => Workspace.RecoveryCopies.Select(copy => new FileListEntry(
+        copy,
+        Workspace.RecoveryCopyTitle(copy),
+        copy.Key.NotePath is { } path ? Path.GetDirectoryName(path) : null,
+        copy.Key.NotePath ?? Workspace.RecoveryCopyTitle(copy),
+        copy.SavedAt.LocalDateTime.ToString("g", CultureInfo.CurrentCulture))).ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsActive && !wasActive)
+        {
+            await restoreAll.FocusAsync();
+        }
+
+        wasActive = IsActive;
+    }
+}

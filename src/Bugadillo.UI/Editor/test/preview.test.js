@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerPreviewLinks, scrollToAnchor } from "../../wwwroot/preview.js";
+import { registerPreviewLinks, scrollTo, scrollToAnchor, scrollTopOf } from "../../wwwroot/preview.js";
 import { fakeDotnet, mouse } from "./helpers.js";
 
 function pane(html) {
@@ -76,5 +76,42 @@ describe("scrollToAnchor", () => {
         expect(scrollToAnchor(element.querySelector(".preview"), "100%")).toBe(true);
         expect(heading.scrollIntoView).toHaveBeenCalled();
         expect(scrollToAnchor(null, "x")).toBe(false);
+    });
+});
+
+describe("scrollTopOf and scrollTo", () => {
+    it("read and set how far an element is scrolled", () => {
+        const element = document.createElement("article");
+
+        scrollTo(element, 120);
+
+        expect(scrollTopOf(element)).toBe(120);
+    });
+
+    it("report the position a preview last showed once its tab is hidden", () => {
+        const element = pane("<p>text</p>");
+        const preview = element.querySelector(".preview");
+        const registration = registerPreviewLinks(element, fakeDotnet());
+        const shown = vi.spyOn(preview, "getClientRects").mockReturnValue([{}]);
+
+        preview.scrollTop = 300;
+        preview.dispatchEvent(new Event("scroll"));
+        expect(scrollTopOf(preview)).toBe(300);
+
+        shown.mockReturnValue([]);
+        preview.scrollTop = 0;
+        preview.dispatchEvent(new Event("scroll"));
+        expect(scrollTopOf(preview)).toBe(300);
+
+        registration.dispose();
+        shown.mockReturnValue([{}]);
+        preview.scrollTop = 50;
+        preview.dispatchEvent(new Event("scroll"));
+        shown.mockReturnValue([]);
+        expect(scrollTopOf(preview)).toBe(300);
+    });
+
+    it("read a hidden preview that was never scrolled as it is", () => {
+        expect(scrollTopOf(document.createElement("article"))).toBe(0);
     });
 });

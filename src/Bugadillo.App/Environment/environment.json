@@ -11,6 +11,9 @@
     "FindMatchCountLimit": 10000,
     "DragThresholdPixels": 4,
     "DragScrollMarginPixels": 24,
+    "MinimumGroupSizePixels": 120,
+    "GroupDropEdgeFraction": 0.25,
+    "NewWindowOffsetPixels": 30,
     "TablePickerSize": 8,
     "TableSizeLimit": 100
   },
@@ -36,5 +39,10 @@
     "LongestDelayMilliseconds": 60000,
     "ShortestMaximumIntervalSeconds": 1,
     "LongestMaximumIntervalSeconds": 3600
+  },
+  "Session": {
+    "ReopenFiles": true,
+    "SaveDelayMilliseconds": 1000,
+    "CaptureIntervalSeconds": 30
   }
 }

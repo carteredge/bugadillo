@@ -3,7 +3,7 @@ using Bugadillo.Core.Keyboard;
 namespace Bugadillo.Core.Menus;
 
 // The menus from concept.md's "Header Toolbars" section. Items without a command are placeholders until their
-// task builds them. Open Recent Project stays a placeholder until the explorer exists (task 13).
+// task builds them. Open Recent Project stays a placeholder until the explorer exists (the project explorer task).
 public static class MenuBar
 {
     private const int NumberedAccessKeys = 9;
@@ -18,7 +18,7 @@ public static class MenuBar
             MenuItem.Action("New from &Template..."),
             MenuItem.Action("New V&iew"),
             MenuItem.Action("New Fol&der"),
-            MenuItem.Action("New &Window"),
+            MenuItem.Action("New &Window", Commands.NewWindow),
             MenuItem.Separator,
             MenuItem.Action("&Open File...", Commands.OpenFile),
             MenuItem.Action("Open &Folder"),
@@ -80,7 +80,13 @@ public static class MenuBar
             MenuItem.Separator,
             MenuItem.Toggle("&Status Bar", Commands.ToggleStatusBar),
             MenuItem.Toggle("&Word Wrap", Commands.ToggleWordWrap),
-            MenuItem.Toggle("S&pellcheck", Commands.ToggleSpellcheck)),
+            MenuItem.Toggle("S&pellcheck", Commands.ToggleSpellcheck),
+            MenuItem.Separator,
+            MenuItem.Submenu("Spli&t",
+                MenuItem.Action("Split &Right", Commands.SplitRight),
+                MenuItem.Action("Split &Left", Commands.SplitLeft),
+                MenuItem.Action("Split &Up", Commands.SplitUp),
+                MenuItem.Action("Split &Down", Commands.SplitDown))),
     ];
 
     // Numbered from 1, with 1 to 9 as access keys, then Clear Recent Files. An empty list says so.
