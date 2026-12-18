@@ -1,6 +1,7 @@
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
 using Bugadillo.Core.Files;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Bugadillo.Tests.Fakes;
 using static Bugadillo.Tests.Fakes.WorkspaceHarness;
@@ -99,7 +100,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     public async Task TheTitle_FollowsTheProjectsLowestTitleHeadingLevel()
     {
         var path = await harness.WriteNoteAsync("ideas.md", "### Detail\n\n## Section\n");
-        await File.WriteAllTextAsync(harness.Notes.File(NoteDocument.ProjectFileName), "notes:\n  lowestTitleHeadingLevel: 2\n");
+        await File.WriteAllTextAsync(harness.Notes.File(ProjectFile.FileName), "notes:\n  lowestTitleHeadingLevel: 2\n");
 
         var note = await OpenAsync(path);
         Assert.Equal("Section — Bugadillo", Window.Title);
@@ -182,7 +183,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task CancellingTheLineEndingQuestion_CancelsTheSave()
+    public async Task CancelingTheLineEndingQuestion_CancelsTheSave()
     {
         var path = await harness.WriteNoteAsync("crlf.md", "a\r\n");
         var note = await OpenAsync(path);
@@ -230,7 +231,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheMixedLineEndingAnswer_CanBeRemembered_OrCancelled()
+    public async Task TheMixedLineEndingAnswer_CanBeRemembered_OrCanceled()
     {
         var path = await harness.WriteNoteAsync("mixed.md", "a\r\nb\n");
         var note = await OpenAsync(path);
@@ -253,7 +254,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     public async Task AutoSave_SavesAfterAPause_WhenTheProjectTurnsItOn()
     {
         var path = await harness.WriteNoteAsync("note.md", "a");
-        await File.WriteAllTextAsync(harness.Notes.File(NoteDocument.ProjectFileName), "saving:\n  autoSave: true\n");
+        await File.WriteAllTextAsync(harness.Notes.File(ProjectFile.FileName), "saving:\n  autoSave: true\n");
         var note = await OpenAsync(path);
         Assert.True(note.AutoSaveSetByProject);
 
@@ -284,7 +285,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     public async Task TogglingAutoSave_ChangesTheProject_WhenTheProjectSetsIt()
     {
         var path = await harness.WriteNoteAsync("note.md", "a");
-        var projectFile = harness.Notes.File(NoteDocument.ProjectFileName);
+        var projectFile = harness.Notes.File(ProjectFile.FileName);
         await File.WriteAllTextAsync(projectFile, "version: 1\nsaving:\n  autoSave: false\n");
         var note = await OpenAsync(path);
 
@@ -390,7 +391,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AFileDeletedOutside_StaysOpenAsUnsaved_AndSavingRecreatesIt()
+    public async Task AFileDeletedOutside_StaysOpenAsMissing_UnsavedOnlyIfEdited_AndSavingRecreatesIt()
     {
         var path = await harness.WriteNoteAsync("note.md", "a");
         var note = await OpenAsync(path);
@@ -403,10 +404,93 @@ public sealed class NoteDocumentTests : IAsyncLifetime
         await harness.SettleAsync();
 
         Assert.Equal("File Not Found", Answers.Shown.Single().Title);
+        Assert.True(note.IsMissing);
+        Assert.False(note.IsDirty);
+        Assert.Equal(new RecoveryCopy(note.UnsavedCopy()!.Key, "a", note.UnsavedCopy()!.SavedAt, IsUnedited: true), note.UnsavedCopy());
+        Assert.Equal(2, Directory.GetFiles(RecoveryFolder).Length);
+
+        Type(note, "ab");
         Assert.True(note.IsDirty);
-        Assert.True(note.Text.IsDirty);
+        Assert.False(note.UnsavedCopy()!.IsUnedited);
+        Assert.Equal("a", note.MissingCopy()!.Text);
+        Type(note, "a");
+        await harness.PauseAsync(note);
+        Assert.Equal(2, Directory.GetFiles(RecoveryFolder).Length);
+
         Assert.True(await note.SaveAsync());
         Assert.Equal("a", await File.ReadAllTextAsync(path));
+        Assert.False(note.IsMissing);
+        Assert.Null(note.MissingCopy());
+        Assert.Empty(Directory.GetFiles(RecoveryFolder));
+    }
+
+    [Theory]
+    [InlineData("notes.txt", true, "notes.txt")]
+    [InlineData("index.yaml", true, "index.yaml")]
+    [InlineData("note.md", false, "Heading")]
+    public async Task TextAndDataFiles_AreEditedAsPlainText_TitledByTheirFileName_AndNeverSpellchecked(string name, bool plain, string title)
+    {
+        var note = await OpenAsync(await harness.WriteNoteAsync(name, "# Heading\n\nZorblat"));
+
+        Assert.Equal((plain, title), (note.IsPlainText, note.Title));
+        Assert.Equal(!plain, Bugadillo.Core.Spelling.SpellChecker.IsEnabled(note, note.Text.Text));
+    }
+
+    [Fact]
+    public async Task AMissingFileThatComesBack_IsNoLongerMissing()
+    {
+        var path = await harness.WriteNoteAsync("note.md", "a");
+        var note = await OpenAsync(path);
+        Answers.Then("ok");
+        File.Delete(path);
+        harness.Watcher.Gone!();
+        await harness.SettleAsync();
+
+        await File.WriteAllTextAsync(path, "back");
+        harness.Watcher.Changed!();
+        await harness.SettleAsync();
+
+        Assert.False(note.IsMissing);
+        Assert.Equal("back", note.Text.Text);
+    }
+
+    [Fact]
+    public async Task ARename_MovesTheNoteToItsNewPath_WithItsRecoveryCopy_AndRecentFile()
+    {
+        var path = await harness.WriteNoteAsync("note.md", "a");
+        var note = await OpenAsync(path);
+        Type(note, "edited");
+        await harness.PauseAsync(note);
+        var renamed = harness.Notes.File("renamed.md");
+        File.Move(path, renamed);
+
+        harness.Watcher.Renamed!(renamed);
+        await harness.SettleAsync();
+
+        Assert.Equal(renamed, note.NotePath);
+        Assert.Equal(renamed, harness.Watcher.WatchedPath);
+        Assert.Equal("renamed", note.Title);
+        Assert.Equal([renamed], note.RecentFiles);
+        Assert.False(note.IsMissing);
+        Assert.Equal(renamed, (await new RecoveryStore(RecoveryFolder).AllAsync()).Single().Key.NotePath);
+
+        await note.MoveToAsync(renamed);
+        Assert.Equal(renamed, note.NotePath);
+    }
+
+    [Fact]
+    public async Task AnUneditedCopyOfAMissingNote_RestoresAsMissing_AndNotUnsaved()
+    {
+        var note = await NewNoteAsync();
+        var gone = harness.Notes.File("gone.md");
+
+        await note.RestoreAsync(new RecoveryCopy(RecoveryKey.For(gone), "kept", DateTimeOffset.UtcNow, IsUnedited: true));
+
+        Assert.True(note.IsMissing);
+        Assert.False(note.IsDirty);
+        Assert.Equal("kept", note.Text.Text);
+        Type(note, "kept!");
+        Assert.True(note.IsDirty);
     }
 
     [Fact]
@@ -419,14 +503,14 @@ public sealed class NoteDocumentTests : IAsyncLifetime
         var path = await harness.WriteNoteAsync("note.md", "a");
         var saved = await harness.OpenAsync(path);
         Assert.True(await saved.EnsureSavedAsync("unused"));
-        Assert.Equal(harness.Notes.File(NoteDocument.ProjectFileName), (await saved.ProjectFileAsync())!.Path);
+        Assert.Equal(harness.Notes.File(ProjectFile.FileName), (await saved.ProjectFileAsync())!.Path);
     }
 
     [Fact]
     public async Task AProjectFileThatIsBroken_IsIgnored()
     {
         var path = await harness.WriteNoteAsync("note.md", "a");
-        await File.WriteAllTextAsync(harness.Notes.File(NoteDocument.ProjectFileName), "[broken");
+        await File.WriteAllTextAsync(harness.Notes.File(ProjectFile.FileName), "[broken");
 
         var note = await OpenAsync(path);
 
@@ -450,7 +534,7 @@ public sealed class NoteDocumentTests : IAsyncLifetime
     public async Task AnInvalidProjectValue_IsIgnored()
     {
         var path = await harness.WriteNoteAsync("note.md", "a");
-        await File.WriteAllTextAsync(harness.Notes.File(NoteDocument.ProjectFileName), "saving:\n  lineEnding: cr\n");
+        await File.WriteAllTextAsync(harness.Notes.File(ProjectFile.FileName), "saving:\n  lineEnding: cr\n");
 
         var note = await OpenAsync(path);
 

@@ -2,6 +2,7 @@ using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Microsoft.Extensions.Logging;
@@ -12,7 +13,8 @@ namespace Bugadillo.Core.Tabs;
 // them, and the window-wide file commands (Save All, the unsaved-changes check on closing, dropped files, saving
 // when the window loses focus). The notes themselves are shared through OpenNotes, so a note open in two tabs is
 // one document. Commands without a tab act on the active group, the one holding the active tab. Recording and
-// reopening the window for the session is in WorkspaceSession.cs.
+// reopening the window for the session is in WorkspaceSession.cs, and the window's open project in
+// WorkspaceProject.cs.
 public sealed partial class Workspace : IDisposable
 {
     private const string WindowTitleSuffix = " — Bugadillo";
@@ -30,6 +32,9 @@ public sealed partial class Workspace : IDisposable
     private readonly SavingSettings saving;
     private readonly SessionRestore restore;
     private readonly SessionRecorder recorder;
+    private readonly ExplorerTree explorer;
+    private readonly OpenProjects projects;
+    private readonly IShellLauncher shell;
     private readonly ILogger<Workspace> logger;
     private readonly Stack<ClosedTab> closed = new();
     private readonly List<TabGroup> recentGroups = [];
@@ -50,6 +55,9 @@ public sealed partial class Workspace : IDisposable
         SavingSettings saving,
         SessionRestore restore,
         SessionRecorder recorder,
+        ExplorerTree explorer,
+        OpenProjects projects,
+        IShellLauncher shell,
         ILogger<Workspace> logger)
     {
         this.dialogs = dialogs;
@@ -63,6 +71,9 @@ public sealed partial class Workspace : IDisposable
         this.saving = saving;
         this.restore = restore;
         this.recorder = recorder;
+        this.explorer = explorer;
+        this.projects = projects;
+        this.shell = shell;
         this.logger = logger;
         ActiveGroup = new TabGroup();
         Layout = new GroupLayout(ActiveGroup);
@@ -92,6 +103,13 @@ public sealed partial class Workspace : IDisposable
     public IReadOnlyList<string> RecentFiles => userData.State.GetList(UserData.RecentFilesKey);
 
     public bool CanReopenClosedTab => closed.Count > 0;
+
+    // What tells a note tab apart from others in the window with the same title, or null (see TitleDetails).
+    public string? TitleDetail(Tab tab) =>
+        tab is { IsNote: true, Document.NotePath: { } path } &&
+        TitleDetails.For(AllTabs.Where(other => other.IsNote).Select(other => (other.Title, other.Document!.NotePath))).TryGetValue(path, out var detail)
+            ? detail
+            : null;
 
     // Inserts text at the last drop point in a tab's editor; set by the UI for each note tab.
     public Func<Tab, string, Task>? InsertAtDrop { get; set; }
@@ -135,7 +153,7 @@ public sealed partial class Workspace : IDisposable
             return;
         }
 
-        if (!await ListRecoveryCopiesAsync())
+        if (!await ListRecoveryCopiesAsync() || !DiscardUneditedCopies())
         {
             NewTab();
             return;
@@ -224,8 +242,9 @@ public sealed partial class Workspace : IDisposable
     public async Task<bool> OpenAsync(string path, Tab? page = null, Tab? beside = null)
     {
         var group = FindGroup(beside) ?? FindGroup(page) ?? ActiveGroup;
-        if (group.Tabs.FirstOrDefault(tab => tab.IsNote && tab.Document!.NotePath is { } open && RecentItems.SamePath(open, path)) is { } shown)
+        if (NoteTab(group, path) is { } shown)
         {
+            shown.IsSoft = false;
             Activate(shown);
             return true;
         }
@@ -239,22 +258,87 @@ public sealed partial class Workspace : IDisposable
         return true;
     }
 
-    // Opens or switches to the Project Settings tab for the project of a note tab, which is one tab in the window.
-    public void ShowProjectSettings(Tab from)
+    // A single click in the explorer: the note opens in the active group's soft-opened tab, which takes the place of
+    // the one there or of a new-tab page, or comes after the active tab. A tab already showing the note is just
+    // switched to. Either way the explorer keeps focus. False if it couldn't be read.
+    public async Task<bool> OpenSoftAsync(string path)
     {
-        if (from.Document is not { } note)
+        var group = ActiveGroup;
+        if (NoteTab(group, path) is { } shown)
+        {
+            shown.LeavesFocus = shown != ActiveTab;
+            Activate(shown);
+            return true;
+        }
+
+        if (await notes.OpenAsync(path, dialogs, dispatch) is not { } note)
+        {
+            return false;
+        }
+
+        var tab = new Tab(TabKind.Note, note) { IsSoft = true, LeavesFocus = true };
+        var replaced = group.Tabs.FirstOrDefault(other => other.IsSoft) ?? (group.Active is { Kind: TabKind.NewTab } page ? page : null);
+        Watch(tab);
+        if (replaced is null)
+        {
+            group.Insert(tab, group.Active);
+            Activate(tab);
+            return true;
+        }
+
+        group.Replace(replaced, tab);
+        Release(replaced);
+        Activate(tab);
+        return true;
+    }
+
+    // Double-clicking a soft-opened tab, or its file in the explorer, keeps it.
+    public void Keep(Tab tab)
+    {
+        if (!tab.IsSoft)
         {
             return;
         }
 
-        var existing = AllTabs.FirstOrDefault(tab => tab.Kind == TabKind.ProjectSettings && tab.Document!.SharesProjectWith(note));
+        tab.IsSoft = false;
+        Changed?.Invoke();
+    }
+
+    private static Tab? NoteTab(TabGroup group, string path) =>
+        group.Tabs.FirstOrDefault(tab => tab.IsNote && tab.Document!.NotePath is { } open && RecentItems.SamePath(open, path));
+
+    // Opens or switches to the Project Settings tab for the project of a note tab, after it in its group. A project has
+    // one Project Settings tab in the window.
+    public async Task ShowProjectSettingsAsync(Tab from)
+    {
+        if (from.Document?.ProjectRoot is { } root)
+        {
+            await ShowProjectSettingsAsync(root, GroupOf(from), from);
+        }
+    }
+
+    // The same for a project's folder, as when its project file is opened in the explorer: after the active tab.
+    public Task ShowProjectSettingsAsync(string root) => ShowProjectSettingsAsync(root, ActiveGroup, ActiveTab);
+
+    // The tab holds its own document for the project (NoteDocument.ShowProjectSettingsAsync), so it stays open when the
+    // notes it was opened from close.
+    private async Task ShowProjectSettingsAsync(string root, TabGroup group, Tab? after)
+    {
+        var existing = AllTabs.FirstOrDefault(tab => tab.Kind == TabKind.ProjectSettings && tab.Document!.ProjectRoot is { } open && ProjectPaths.Same(open, root));
         if (existing is not null)
         {
             Activate(existing);
             return;
         }
 
-        Add(new Tab(TabKind.ProjectSettings, note), GroupOf(from), from);
+        Add(new Tab(TabKind.ProjectSettings, await ProjectSettingsDocumentAsync(root)), group, after);
+    }
+
+    private async Task<NoteDocument> ProjectSettingsDocumentAsync(string root)
+    {
+        var document = notes.CreateUntitled(dialogs, dispatch);
+        await document.ShowProjectSettingsAsync(root);
+        return document;
     }
 
     public void Activate(Tab tab) => Activate(tab, remember: true);
@@ -357,6 +441,7 @@ public sealed partial class Workspace : IDisposable
 
     public void SetPinned(Tab tab, bool isPinned)
     {
+        tab.IsSoft &= !isPinned;
         GroupOf(tab).SetPinned(tab, isPinned);
         Changed?.Invoke();
     }
@@ -402,7 +487,7 @@ public sealed partial class Workspace : IDisposable
     }
 
     // Closes one tab, asking about unsaved changes if it's the note's last tab anywhere, or about the copies the
-    // recovery tab still lists. False if cancelled.
+    // recovery tab still lists. False if canceled.
     public async Task<bool> CloseAsync(Tab tab)
     {
         if (await AskAboutUnrestoredCopiesAsync([tab]) is not { } unrestored)
@@ -425,7 +510,7 @@ public sealed partial class Workspace : IDisposable
     }
 
     // Closes several tabs at once, asking once about every note that would close with unsaved changes, and about
-    // the recovery tab's copies. False if cancelled, or if a note couldn't be saved; then nothing closes.
+    // the recovery tab's copies. False if canceled, or if a note couldn't be saved; then nothing closes.
     public async Task<bool> CloseAsync(IReadOnlyList<Tab> tabs)
     {
         if (await AskAboutUnrestoredCopiesAsync(tabs) is not { } unrestored || !await ConfirmClosingAsync(tabs))
@@ -458,17 +543,16 @@ public sealed partial class Workspace : IDisposable
     {
         while (closed.TryPop(out var tab))
         {
-            if (!File.Exists(tab.Path) || !await OpenAsync(tab.Path))
+            if (tab.Kind == TabKind.ProjectSettings && projects.RootFor(tab.Path) is { } root)
             {
-                continue;
+                await ShowProjectSettingsAsync(root);
+                return;
             }
 
-            if (tab.Kind == TabKind.ProjectSettings && ActiveTab is { } note)
+            if (tab.Kind == TabKind.Note && File.Exists(tab.Path) && await OpenAsync(tab.Path))
             {
-                ShowProjectSettings(note);
+                return;
             }
-
-            return;
         }
     }
 
@@ -601,6 +685,13 @@ public sealed partial class Workspace : IDisposable
                 windows.All.FirstOrDefault(other => other.Shows(note))?.TakeOver(note);
             }
         }
+
+        // Notes another window still shows lose this window's project.
+        if (ProjectRoot is not null)
+        {
+            LetGoOfProject();
+            _ = notes.RefreshProjectsAsync();
+        }
     }
 
     private bool Shows(NoteDocument note) => AllTabs.Any(tab => tab.IsNote && tab.Document == note);
@@ -618,6 +709,21 @@ public sealed partial class Workspace : IDisposable
         {
             logger.LogError(exception, "Couldn't read the recovery copies.");
             return false;
+        }
+
+        return RecoveryCopies.Count > 0;
+    }
+
+    // False if no copies are left.
+    private bool DiscardUneditedCopies()
+    {
+        try
+        {
+            notes.Recovery.DiscardUnedited();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception, "Couldn't delete a recovery copy.");
         }
 
         return RecoveryCopies.Count > 0;
@@ -684,7 +790,7 @@ public sealed partial class Workspace : IDisposable
         }
     }
 
-    // Asked when the recovery tab closes while it lists copies; null if cancelled. Keep is the answer when there's
+    // Asked when the recovery tab closes while it lists copies; null if canceled. Keep is the answer when there's
     // nothing to ask.
     private async Task<UnrestoredCopiesAnswer?> AskAboutUnrestoredCopiesAsync(IReadOnlyList<Tab> tabs)
     {
@@ -815,20 +921,6 @@ public sealed partial class Workspace : IDisposable
         var group = GroupOf(tab);
         group.Remove(tab);
         Release(tab);
-        if (tab is { IsNote: true, Document: { } note } && notes.HolderCount(note) == 0)
-        {
-            // Until projects can be opened, a Project Settings tab belongs to the note it was opened from.
-            foreach (var settings in AllTabs.Where(other => other.Kind == TabKind.ProjectSettings && other.Document == note).ToList())
-            {
-                var settingsGroup = GroupOf(settings);
-                settingsGroup.Remove(settings);
-                if (settingsGroup != group)
-                {
-                    CloseGroupIfEmpty(settingsGroup);
-                }
-            }
-        }
-
         CloseGroupIfEmpty(group);
         if (ActiveGroup.Active is { } next)
         {
@@ -865,10 +957,10 @@ public sealed partial class Workspace : IDisposable
         Changed?.Invoke();
     }
 
-    // Only note tabs hold their note open; a Project Settings tab just refers to one.
+    // Note tabs hold their notes open, and Project Settings tabs their own documents (Tab.HoldsDocument).
     private void Watch(Tab tab)
     {
-        if (tab is { IsNote: true, Document: { } note })
+        if (tab is { HoldsDocument: true, Document: { } note })
         {
             note.Changed += OnNoteChanged;
         }
@@ -876,15 +968,21 @@ public sealed partial class Workspace : IDisposable
 
     private void Release(Tab tab)
     {
-        if (tab is { IsNote: true, Document: { } note })
+        if (tab is { HoldsDocument: true, Document: { } note })
         {
             note.Changed -= OnNoteChanged;
             notes.Release(note);
         }
     }
 
+    // Editing a note keeps its soft-opened tabs.
     private void OnNoteChanged()
     {
+        foreach (var tab in AllTabs.Where(tab => tab.IsSoft && tab.IsDirty))
+        {
+            tab.IsSoft = false;
+        }
+
         UpdateWindowTitle();
         Changed?.Invoke();
     }

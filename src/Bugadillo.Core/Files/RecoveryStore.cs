@@ -10,7 +10,9 @@ public sealed record RecoveryKey(string? NotePath, string Id)
     public static RecoveryKey For(string? notePath) => new(notePath, Guid.NewGuid().ToString("N"));
 }
 
-public sealed record RecoveryCopy(RecoveryKey Key, string Text, DateTimeOffset SavedAt);
+// IsUnedited marks the copy of a note whose file is gone but which has no unsaved edits: it's kept only so the note's
+// tab can come back crossed out (docs/design.md, "Opening and saving").
+public sealed record RecoveryCopy(RecoveryKey Key, string Text, DateTimeOffset SavedAt, bool IsUnedited = false);
 
 // Copies of unsaved work, kept in the application data folder. Each copy is a Markdown file with a small YAML
 // file beside it naming the note it belongs to. Copies left at startup mean the app didn't close normally, since
@@ -21,14 +23,21 @@ public sealed class RecoveryStore(string folder)
     private const string InformationExtension = ".yaml";
     private const string PathKey = "path";
     private const string SavedKey = "saved";
+    private const string UneditedKey = "unedited";
 
-    public async Task WriteAsync(RecoveryKey key, string text, DateTimeOffset now)
+    public Task WriteAsync(RecoveryCopy copy) => WriteAsync(copy.Key, copy.Text, copy.SavedAt, copy.IsUnedited);
+
+    public async Task WriteAsync(RecoveryKey key, string text, DateTimeOffset now, bool isUnedited = false)
     {
         Directory.CreateDirectory(folder);
         await TextFile.WriteAsync(TextPath(key), text, LineEnding.Lf, byteOrderMark: false);
         var information = Settings.YamlSettingsFile.Parse(InformationPath(key), "");
         information.Set(PathKey, key.NotePath ?? "");
         information.Set(SavedKey, now.ToString("O", CultureInfo.InvariantCulture));
+        if (isUnedited)
+        {
+            information.Set(UneditedKey, "true");
+        }
         await information.SaveAsync();
     }
 
@@ -76,7 +85,8 @@ public sealed class RecoveryStore(string folder)
 
         var notePath = information.Get(PathKey);
         var key = new RecoveryKey(string.IsNullOrEmpty(notePath) ? null : notePath, Path.GetFileNameWithoutExtension(informationPath));
-        return new RecoveryCopy(key, (await TextFile.ReadAsync(textPath)).Text, savedAt);
+        var isUnedited = information.Get(UneditedKey) == "true";
+        return new RecoveryCopy(key, (await TextFile.ReadAsync(textPath)).Text, savedAt, isUnedited);
     }
 
     private string TextPath(RecoveryKey key) => Path.Combine(folder, key.Id + TextExtension);

@@ -2,8 +2,8 @@ using Bugadillo.Core.Display;
 
 namespace Bugadillo.Core.Settings;
 
-// Restores zoom and Word Wrap (program settings, settings.yaml) and the status bar (window layout, state.yaml) at
-// startup, and saves them whenever they change.
+// Restores zoom and Word Wrap (program settings, settings.yaml) and the window layout (state.yaml: the status bar,
+// the project explorer and its width, and Show All Files) at startup, and saves them whenever they change.
 public sealed class RememberedPreferences : IDisposable
 {
     private readonly UserData userData;
@@ -19,6 +19,9 @@ public sealed class RememberedPreferences : IDisposable
         this.save = save;
         zoom.SetPercent(UserData.ReadNumber(userData.Settings, UserData.ZoomKey) ?? DocumentZoom.DefaultPercent);
         layout.SetStatusBarVisible(UserData.ReadBool(userData.State, UserData.StatusBarKey) ?? true);
+        layout.SetExplorerVisible(UserData.ReadBool(userData.State, UserData.ExplorerKey) ?? true);
+        layout.SetExplorerWidth(UserData.ReadNumber(userData.State, UserData.ExplorerWidthKey) ?? 0);
+        layout.SetShowAllFiles(UserData.ReadBool(userData.State, UserData.ShowAllFilesKey) ?? false);
         zoom.Changed += OnZoomChanged;
         layout.Changed += OnLayoutChanged;
     }
@@ -51,6 +54,9 @@ public sealed class RememberedPreferences : IDisposable
     private void OnLayoutChanged()
     {
         UserData.WriteBool(userData.State, UserData.StatusBarKey, layout.StatusBarVisible);
+        UserData.WriteBool(userData.State, UserData.ExplorerKey, layout.ExplorerVisible);
+        UserData.WriteNumber(userData.State, UserData.ExplorerWidthKey, layout.ExplorerWidth);
+        UserData.WriteBool(userData.State, UserData.ShowAllFilesKey, layout.ShowAllFiles);
         _ = save(userData.State);
     }
 }

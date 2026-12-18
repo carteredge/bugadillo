@@ -16,6 +16,8 @@ public sealed class WindowConnection : IWindowHost, IFileDrops
 
     public event Action<IReadOnlyList<string>>? Dropped;
 
+    public event Action<IReadOnlyList<string>, string>? DroppedOnExplorer;
+
     public Func<Task<bool>>? ConfirmClose { get; set; }
 
     public WindowFrame? Frame => host?.Frame;
@@ -36,11 +38,14 @@ public sealed class WindowConnection : IWindowHost, IFileDrops
         host.Closed += () => Closed?.Invoke();
         host.ConfirmClose = () => ConfirmClose?.Invoke() ?? Task.FromResult(true);
         start.Drops.Dropped += paths => Dropped?.Invoke(paths);
+        start.Drops.DroppedOnExplorer += (paths, folder) => DroppedOnExplorer?.Invoke(paths, folder);
         if (title is not null)
         {
             host.SetTitle(title);
         }
     }
+
+    public void BringToFront() => host?.BringToFront();
 
     public void SetTitle(string newTitle)
     {

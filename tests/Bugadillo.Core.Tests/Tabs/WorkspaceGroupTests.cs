@@ -57,7 +57,7 @@ public sealed class WorkspaceGroupTests : IAsyncLifetime
         Assert.Equal(2, Workspace.Groups.Count);
 
         var a = await OpenTabAsync("a.md");
-        Workspace.ShowProjectSettings(a);
+        await Workspace.ShowProjectSettingsAsync(a);
         var settings = Workspace.ActiveTab!;
         Assert.False(Workspace.CanSplit(settings));
         Assert.True(Workspace.CanSplit(a));
@@ -280,15 +280,15 @@ public sealed class WorkspaceGroupTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ProjectSettings_IsOneTabInTheWindow_AndClosesWithItsNotesLastTabInAnyGroup()
+    public async Task ProjectSettings_IsOneTabInTheWindow_AndStaysWhenItsNotesClose()
     {
         var a = await OpenTabAsync("a.md");
         Workspace.Split(a, SplitSide.Right);
         var copy = Workspace.ActiveTab!;
-        Workspace.ShowProjectSettings(copy);
+        await Workspace.ShowProjectSettingsAsync(copy);
         var settings = Workspace.ActiveTab!;
 
-        Workspace.ShowProjectSettings(a);
+        await Workspace.ShowProjectSettingsAsync(a);
         Assert.Same(settings, Workspace.ActiveTab);
         Assert.Same(Workspace.Groups[1], Workspace.ActiveGroup);
 
@@ -298,7 +298,8 @@ public sealed class WorkspaceGroupTests : IAsyncLifetime
         Assert.Equal(2, Workspace.Groups.Count);
 
         await Workspace.CloseAsync(copy);
-        Assert.DoesNotContain(settings, Workspace.AllTabs);
+        Assert.Contains(settings, Workspace.AllTabs);
+        await Workspace.CloseAsync(settings);
         Assert.Single(Workspace.Groups);
         Assert.Equal([Tab.NewTabTitle], TitlesIn(Workspace.ActiveGroup));
     }

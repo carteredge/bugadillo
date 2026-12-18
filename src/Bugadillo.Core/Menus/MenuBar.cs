@@ -3,14 +3,14 @@ using Bugadillo.Core.Keyboard;
 namespace Bugadillo.Core.Menus;
 
 // The menus from concept.md's "Header Toolbars" section. Items without a command are placeholders until their
-// task builds them. Open Recent Project stays a placeholder until the explorer exists (the project explorer task).
+// task builds them.
 public static class MenuBar
 {
     private const int NumberedAccessKeys = 9;
 
-    public static IReadOnlyList<MenuItem> Menus { get; } = Create([]);
+    public static IReadOnlyList<MenuItem> Menus { get; } = Create([], []);
 
-    public static IReadOnlyList<MenuItem> Create(IReadOnlyList<string> recentFiles) =>
+    public static IReadOnlyList<MenuItem> Create(IReadOnlyList<string> recentFiles, IReadOnlyList<string> recentProjects) =>
     [
         MenuItem.Submenu("&File",
             MenuItem.Action("New Ta&b", Commands.NewTab),
@@ -21,9 +21,9 @@ public static class MenuBar
             MenuItem.Action("New &Window", Commands.NewWindow),
             MenuItem.Separator,
             MenuItem.Action("&Open File...", Commands.OpenFile),
-            MenuItem.Action("Open &Folder"),
-            MenuItem.Submenu("Open &Recent File", RecentFileItems(recentFiles)),
-            MenuItem.Submenu("Open Recent Pro&ject"),
+            MenuItem.Action("Open Project/&Folder...", Commands.OpenProject),
+            MenuItem.Submenu("Open &Recent File", RecentItems(recentFiles, Commands.OpenRecentFile, "No recent files", "&Clear Recent Files", Commands.ClearRecentFiles)),
+            MenuItem.Submenu("Open Recent Pro&ject", RecentItems(recentProjects, Commands.OpenRecentProject, "No recent projects", "&Clear Recent Projects", Commands.ClearRecentProjects)),
             MenuItem.Separator,
             MenuItem.Action("&Save", Commands.Save),
             MenuItem.Action("Save &As...", Commands.SaveAs),
@@ -46,7 +46,7 @@ public static class MenuBar
             MenuItem.Action("App Settin&gs"),
             MenuItem.Separator,
             MenuItem.Action("&Close File", Commands.CloseTab),
-            MenuItem.Action("Close Fo&lder"),
+            MenuItem.Action("C&lose Project", Commands.CloseProject),
             MenuItem.Action("E&xit", Commands.Exit)),
         MenuItem.Submenu("&Edit",
             MenuItem.Action("&Undo", Commands.Undo),
@@ -78,6 +78,8 @@ public static class MenuBar
             MenuItem.Action("Zoom &Out", Commands.ZoomOut),
             MenuItem.Action("&Zoom 100%", Commands.ZoomReset),
             MenuItem.Separator,
+            MenuItem.Toggle("Project &Explorer", Commands.ToggleExplorer),
+            MenuItem.Toggle("Show &All Files", Commands.ToggleShowAllFiles),
             MenuItem.Toggle("&Status Bar", Commands.ToggleStatusBar),
             MenuItem.Toggle("&Word Wrap", Commands.ToggleWordWrap),
             MenuItem.Toggle("S&pellcheck", Commands.ToggleSpellcheck),
@@ -89,18 +91,19 @@ public static class MenuBar
                 MenuItem.Action("Split &Down", Commands.SplitDown))),
     ];
 
-    // Numbered from 1, with 1 to 9 as access keys, then Clear Recent Files. An empty list says so.
-    private static MenuItem[] RecentFileItems(IReadOnlyList<string> recentFiles)
+    // Recent files or projects: numbered from 1, with 1 to 9 as access keys, then the item that clears the list. An
+    // empty list says so.
+    private static MenuItem[] RecentItems(IReadOnlyList<string> paths, string openCommand, string emptyMessage, string clearLabel, string clearCommand)
     {
-        if (recentFiles.Count == 0)
+        if (paths.Count == 0)
         {
-            return [MenuItem.Message("No recent files")];
+            return [MenuItem.Message(emptyMessage)];
         }
 
-        var files = recentFiles.Select((path, index) => MenuItem.Action(
+        var items = paths.Select((path, index) => MenuItem.Action(
             (index < NumberedAccessKeys ? "&" : "") + $"{index + 1} {MenuItem.Literal(path)}",
-            Commands.OpenRecentFile,
+            openCommand,
             argument: path));
-        return [.. files, MenuItem.Separator, MenuItem.Action("&Clear Recent Files", Commands.ClearRecentFiles)];
+        return [.. items, MenuItem.Separator, MenuItem.Action(clearLabel, clearCommand)];
     }
 }

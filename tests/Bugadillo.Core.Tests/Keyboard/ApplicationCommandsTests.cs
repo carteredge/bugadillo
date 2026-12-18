@@ -30,6 +30,16 @@ public sealed class ApplicationCommandsTests
     }
 
     [Fact]
+    public void Run_TheExplorerToggles_HideTheExplorer_AndShowAllFiles()
+    {
+        Assert.True(CreateCommands().Run(Commands.ToggleExplorer));
+        Assert.True(CreateCommands().Run(Commands.ToggleShowAllFiles));
+
+        Assert.False(layout.ExplorerVisible);
+        Assert.True(layout.ShowAllFiles);
+    }
+
+    [Fact]
     public void Run_ToggleStatusBar_HidesAndShowsIt()
     {
         Assert.True(CreateCommands().Run(Commands.ToggleStatusBar));

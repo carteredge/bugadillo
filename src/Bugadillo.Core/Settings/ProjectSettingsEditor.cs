@@ -1,20 +1,17 @@
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Projects;
 using Microsoft.Extensions.Logging;
 
 namespace Bugadillo.Core.Settings;
 
-// Changes made on the Project Settings page. Each change is written at once. The project file is created beside
-// the note only when a setting first differs from what the project would inherit; an untitled note is saved
-// first, so the file has a folder. Setting a value back to the inherited one removes the override, and restoring
-// all defaults removes every override while keeping the rest of the file. Other open notes in the same folder pick
-// up the change too.
+// Changes made on the Project Settings page, for a note in an open project. Each change is written at once. The
+// project file is created in the project root, if saving a note hasn't already, when a setting first differs from
+// what the project would inherit. Setting a value back to the inherited one removes the override, and restoring all
+// defaults removes every override while keeping the rest of the file. Other open notes in the project pick up the
+// change too.
 public sealed class ProjectSettingsEditor(NoteDocument note, DialogService dialogs, OpenNotes notes, ILogger logger)
 {
-    private const string VersionKey = "version";
-    private const string CurrentVersion = "1";
-    private const string SaveFirstReason = "Project settings are kept in a project file next to the note, so the note needs a folder.";
-
     public Task<bool> SetAsync(string key, string value) => SetAsync(key, value, keepWhenInherited: false);
 
     // Writes the value into the project even when it matches what the project would inherit, so the project keeps
@@ -41,16 +38,12 @@ public sealed class ProjectSettingsEditor(NoteDocument note, DialogService dialo
             return true;
         }
 
-        if (!await note.EnsureSavedAsync(SaveFirstReason) || await note.ProjectFileAsync() is not { } project || !await IsWritableAsync(project))
+        if (await note.ProjectFileAsync() is not { } project || !await IsWritableAsync(project))
         {
             return false;
         }
 
-        if (!project.Exists)
-        {
-            project.Set(VersionKey, CurrentVersion);
-        }
-
+        ProjectFile.Start(project);
         project.Set(key, normalized);
         return await WriteAsync(project);
     }

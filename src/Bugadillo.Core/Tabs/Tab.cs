@@ -2,8 +2,9 @@ using Bugadillo.Core.Documents;
 
 namespace Bugadillo.Core.Tabs;
 
-// NewTab: the new-tab page. Note: a note's editor and preview. ProjectSettings: the settings page for the project
-// of Document, the note it was opened from. Recovery: the recovery copies found at start, to restore or discard.
+// NewTab: the new-tab page. Note: a note's editor and preview. ProjectSettings: the settings page for a project, whose
+// Document stands for the project's file (NoteDocument.IsProjectSettings). Recovery: the recovery copies found at
+// start, to restore or discard.
 public enum TabKind
 {
     NewTab,
@@ -32,6 +33,10 @@ public sealed class Tab
 
     public bool IsPinned { get; internal set; }
 
+    // Opened with a single click in the explorer: shown in italics, and reused by the group's next single click until
+    // it's kept (double-clicked, pinned, edited, or opened again another way). See docs/design.md, "Soft-opened tabs".
+    public bool IsSoft { get; internal set; }
+
     public string Title => Kind switch
     {
         TabKind.NewTab => NewTabTitle,
@@ -43,6 +48,15 @@ public sealed class Tab
     public bool IsDirty => Kind == TabKind.Note && Document!.IsDirty;
 
     public bool IsNote => Kind == TabKind.Note;
+
+    // Note tabs hold their notes open, and a Project Settings tab its own document for the project.
+    public bool HoldsDocument => Kind is TabKind.Note or TabKind.ProjectSettings;
+
+    public bool IsMissing => Kind == TabKind.Note && Document!.IsMissing;
+
+    // The next time this tab becomes the active one, it leaves focus where it is, as after a single click in the
+    // explorer, which keeps the explorer focused. Cleared once the tab is shown.
+    public bool LeavesFocus { get; set; }
 
     // A heading a link in another tab asked this tab to show once it's in view.
     public string? HeadingToShow { get; set; }

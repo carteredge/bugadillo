@@ -5,6 +5,7 @@ using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Spelling;
@@ -43,6 +44,7 @@ public abstract class UiTestContext : BunitContext
     protected UiTestContext()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
+        RecycleBin = new FakeRecycleBin(UserFolder.File("bin"));
         Services.AddSingleton(Settings);
         Services.AddSingleton(new ZoomSettings());
         Services.AddSingleton(Clipboard);
@@ -62,6 +64,8 @@ public abstract class UiTestContext : BunitContext
         Services.AddSingleton<IWindowHost>(Window);
         Services.AddSingleton<IFileWatcher>(Watcher);
         Services.AddSingleton<IFileDrops>(Drops);
+        Projects.Add(UserFolder.Path);
+        Services.AddSingleton(Projects);
         Services.AddSingleton<OpenNotes>();
         Services.AddSingleton<OpenWindows>();
         Services.AddSingleton(new SessionSettings());
@@ -70,9 +74,18 @@ public abstract class UiTestContext : BunitContext
         Services.AddSingleton<SessionRecorder>();
         Services.AddSingleton<IWindowOpener>(Opener);
         Services.AddScoped<WindowConnection>();
+        Services.AddSingleton<IFolderWatcher>(FolderWatcher);
+        Services.AddScoped<ExplorerTree>();
+        Services.AddSingleton<ProjectHistories>();
+        Services.AddSingleton<IRecycleBin>(RecycleBin);
+        Services.AddSingleton<IFileClipboard>(FileClipboard);
+        Services.AddScoped<ExplorerOperations>();
         Services.AddScoped<Workspace>();
         Services.AddSingleton<IShellLauncher>(Shell);
         Services.AddScoped<LinkFollower>();
+        Services.AddSingleton<NoteTexts>();
+        Services.AddSingleton<LinkSuggestions>();
+        Services.AddSingleton<BrokenLinks>();
         Services.AddSingleton(new SpellingSettings());
         Services.AddScoped<SpellChecker>();
         Services.AddScoped(services => new RememberedPreferences(
@@ -94,9 +107,18 @@ public abstract class UiTestContext : BunitContext
 
     protected FakeFileDrops Drops { get; } = new();
 
+    protected FakeFileClipboard FileClipboard { get; } = new();
+
+    protected FakeRecycleBin RecycleBin { get; }
+
     protected FakeWindowOpener Opener { get; } = new();
 
     protected FakeShellLauncher Shell { get; } = new();
+
+    protected FakeFolderWatcher FolderWatcher { get; } = new();
+
+    // The test user folder, where notes are written, counts as an open project, as most component tests expect.
+    protected OpenProjects Projects { get; } = new();
 
     protected Workspace Workspace => Services.GetRequiredService<Workspace>();
 

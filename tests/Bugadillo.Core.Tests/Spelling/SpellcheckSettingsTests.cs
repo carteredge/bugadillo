@@ -1,4 +1,5 @@
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Spelling;
 using Bugadillo.Tests.Fakes;
@@ -26,9 +27,10 @@ public sealed class SpellcheckSettingsTests : IAsyncLifetime
     {
         var folder = Path.Combine(harness.Notes.Path, Path.GetFileNameWithoutExtension(name));
         Directory.CreateDirectory(folder);
+        harness.Projects.Add(folder);
         if (projectFile is not null)
         {
-            await File.WriteAllTextAsync(Path.Combine(folder, NoteDocument.ProjectFileName), projectFile);
+            await File.WriteAllTextAsync(Path.Combine(folder, ProjectFile.FileName), projectFile);
         }
 
         var path = Path.Combine(folder, name);

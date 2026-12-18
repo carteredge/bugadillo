@@ -1,0 +1,56 @@
+/* A titled part of a start page. On a narrow page its title is a chevron button that collapses it; on a wide one
+   (StartPage.razor.css, "start-page" container) the title is plain text and the section always shows. Each title is
+   in the markup twice and the hidden one is display: none, so only one is ever read out or reachable with Tab. The
+   720px breakpoint can't come from environment.json: container queries don't accept var(). */
+.start-page-section + .start-page-section {
+    margin-top: 1.5rem;
+}
+
+.start-page-section-toggle {
+    display: inline-flex;
+    gap: 0.25rem;
+    align-items: center;
+    margin-left: -0.25rem;
+    padding: 0 0.25rem 0 0;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.start-page-section-toggle:hover {
+    background: var(--control-background);
+}
+
+.start-page-section-toggle ::deep .start-page-section-chevron {
+    width: 1rem;
+    height: 1rem;
+}
+
+.start-page-section-title {
+    display: none;
+}
+
+.start-page-section.collapsed .start-page-section-body {
+    display: none;
+}
+
+@container start-page (min-width: 720px) {
+    .start-page-section-toggle {
+        display: none;
+    }
+
+    .start-page-section-title {
+        display: inline;
+    }
+
+    .start-page-section.collapsed .start-page-section-body {
+        display: block;
+    }
+
+    .start-page-section + .start-page-section {
+        margin-top: 0;
+    }
+}

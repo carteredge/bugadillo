@@ -1,18 +1,18 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bugadillo.Core.Files;
+using Bugadillo.Core.Projects;
 
 namespace Bugadillo.Core.Sessions;
 
 public sealed record SessionReadResult(SavedSession? Session, string? Error);
 
-// session.json in the user data folder. JSON rather than YAML like the other user files: the session is nested,
-// written only by the app, and System.Text.Json reads it back into records directly. Writing the same session
-// again is skipped, since it's recorded every few seconds while the app runs.
-public sealed class SessionFile(string path)
+// A JSON file of the app's own state in the user data folder. JSON rather than YAML like the other user files: it's
+// nested, written only by the app, and System.Text.Json reads it back into records directly. Writing the same value
+// again is skipped, since the state is recorded every few seconds while the app runs.
+public abstract class JsonStateFile<T>(string path)
+    where T : class
 {
-    public const string FileName = "session.json";
-
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -27,33 +27,10 @@ public sealed class SessionFile(string path)
 
     public string Path => path;
 
-    public static SessionFile In(string folder) => new(System.IO.Path.Combine(folder, FileName));
-
-    // No session and no error when there's no file yet.
-    public async Task<SessionReadResult> ReadAsync()
-    {
-        if (!File.Exists(path))
-        {
-            return new SessionReadResult(null, null);
-        }
-
-        try
-        {
-            var text = (await TextFile.ReadAsync(path)).Text;
-            var session = JsonSerializer.Deserialize<SavedSession>(text, Options);
-            lastWritten = text;
-            return new SessionReadResult(session is { Windows: not null } ? session : null, null);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
-        {
-            return new SessionReadResult(null, $"The session in '{path}' couldn't be read, so nothing was reopened: {exception.Message}");
-        }
-    }
-
     // Writes run one at a time, so an earlier, slower write can't land after a later one.
-    public async Task WriteAsync(SavedSession session)
+    public async Task WriteAsync(T value)
     {
-        var text = JsonSerializer.Serialize(session, Options);
+        var text = JsonSerializer.Serialize(value, Options);
         await writing.WaitAsync();
         try
         {
@@ -70,5 +47,57 @@ public sealed class SessionFile(string path)
         {
             writing.Release();
         }
+    }
+
+    // Null with no error when there's no file yet; null with the reason when it can't be read or understood.
+    protected async Task<(T? Value, string? Error)> ReadValueAsync()
+    {
+        if (!File.Exists(path))
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var text = (await TextFile.ReadAsync(path)).Text;
+            var value = JsonSerializer.Deserialize<T>(text, Options);
+            lastWritten = text;
+            return (value, null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            return (null, $"'{path}' couldn't be read, so it was ignored: {exception.Message}");
+        }
+    }
+}
+
+// session.json: the windows open when the app last recorded its session.
+public sealed class SessionFile(string path) : JsonStateFile<SavedSession>(path)
+{
+    public const string FileName = "session.json";
+
+    public static SessionFile In(string folder) => new(System.IO.Path.Combine(folder, FileName));
+
+    public async Task<SessionReadResult> ReadAsync()
+    {
+        var (session, error) = await ReadValueAsync();
+        return new SessionReadResult(session is { Windows: not null } ? session : null, error);
+    }
+}
+
+// projects/<project-id>/state.json: how a project's window was left (its tabs, groups, and expanded folders), so
+// opening the project again brings it back. Kept per user, outside the project.
+public sealed class ProjectStateFile(string path) : JsonStateFile<SavedWindow>(path)
+{
+    public const string FolderName = "projects";
+    public const string FileName = "state.json";
+
+    public static ProjectStateFile For(string userDataFolder, string projectRoot) =>
+        new(System.IO.Path.Combine(userDataFolder, FolderName, ProjectPaths.IdOf(projectRoot), FileName));
+
+    public async Task<SavedWindow?> ReadAsync()
+    {
+        var (window, _) = await ReadValueAsync();
+        return window is { Layout: not null } ? window : null;
     }
 }

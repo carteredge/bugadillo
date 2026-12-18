@@ -2,6 +2,7 @@ using System.Text;
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Display;
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Bugadillo.Tests.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,7 +16,7 @@ public sealed class ProjectSettingsEditorTests : IDisposable
 
     private DialogAnswers Answers => harness.Answers;
 
-    private string ProjectPath => harness.Notes.File(NoteDocument.ProjectFileName);
+    private string ProjectPath => harness.Notes.File(ProjectFile.FileName);
 
     // The project file is created before the note opens when a test needs one, so it uses the harness's folder.
     private async Task<(NoteDocument Note, ProjectSettingsEditor Editor)> CreateAsync(string? programSettings = null, bool openNote = true, string? projectFile = null)
@@ -122,18 +123,15 @@ public sealed class ProjectSettingsEditorTests : IDisposable
     }
 
     [Fact]
-    public async Task AnUntitledNote_IsSavedFirst_OrNothingChanges()
+    public async Task ANoteWithNoProject_ChangesNothing_WithoutAsking()
     {
         var (files, settings) = await CreateAsync(openNote: false);
-        Answers.Then(null);
-        Assert.False(await settings.SetAsync(SettingDefinitions.AutoSave, "true"));
-        Assert.Contains("project file", Answers.Shown.Single().Message);
 
-        harness.FileDialogs.SaveAnswers.Enqueue(harness.Notes.File("saved.md"));
-        Answers.Then("saveFirst");
-        Assert.True(await settings.SetAsync(SettingDefinitions.AutoSave, "true"));
-        Assert.True(File.Exists(ProjectPath));
-        Assert.True(files.Settings.AutoSave);
+        Assert.False(await settings.SetAsync(SettingDefinitions.AutoSave, "true"));
+
+        Assert.Empty(Answers.Shown);
+        Assert.False(File.Exists(ProjectPath));
+        Assert.False(files.Settings.AutoSave);
     }
 
     [Fact]
@@ -254,6 +252,21 @@ public sealed class RememberedPreferencesTests : IDisposable
         preferences.Dispose();
         zoom.ZoomIn();
         Assert.Equal(3, saved.Count);
+    }
+
+    [Fact]
+    public async Task TheExplorersLayout_IsRestored_AndSavedWhenItChanges()
+    {
+        var (_, _, layout, userData) = await CreateAsync(state: "window:\n  explorer: false\n  explorerWidth: 300\nexplorer:\n  showAllFiles: true\n");
+        Assert.Equal((false, 300, true), (layout.ExplorerVisible, layout.ExplorerWidth, layout.ShowAllFiles));
+
+        layout.ToggleExplorer();
+        layout.SetExplorerWidth(-5);
+        layout.ToggleShowAllFiles();
+
+        Assert.Equal("true", userData.State.Get(UserData.ExplorerKey));
+        Assert.Equal("0", userData.State.Get(UserData.ExplorerWidthKey));
+        Assert.Equal("false", userData.State.Get(UserData.ShowAllFilesKey));
     }
 
     public void Dispose() => appData.Dispose();

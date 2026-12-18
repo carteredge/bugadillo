@@ -9,10 +9,14 @@
   "Editor": {
     "FootnoteCleanupDelayMilliseconds": 1000,
     "FindMatchCountLimit": 10000,
+    "BrokenLinkCheckDelayMilliseconds": 1000,
     "DragThresholdPixels": 4,
     "DragScrollMarginPixels": 24,
     "MinimumGroupSizePixels": 120,
     "GroupDropEdgeFraction": 0.25,
+    "ExplorerWidthPixels": 256,
+    "MinimumExplorerWidthPixels": 120,
+    "MaximumExplorerWidthFraction": 0.6,
     "NewWindowOffsetPixels": 30,
     "TablePickerSize": 8,
     "TableSizeLimit": 100

@@ -165,7 +165,7 @@ describe("trackDrag", () => {
         expect(view.state.selection.main).toMatchObject({ from: 6, to: 6 });
     });
 
-    it("is cancelled by Esc", () => {
+    it("is canceled by Esc", () => {
         const view = viewWithPositions("one two three");
         startDrag(view, 4, 8, 5);
 
@@ -189,7 +189,7 @@ describe("trackDrag", () => {
         expect(view.state.doc.toString()).toBe("one threetwo ");
     });
 
-    it("is cancelled when the button was released outside the window", () => {
+    it("is canceled when the button was released outside the window", () => {
         const view = viewWithPositions("one two three");
         startDrag(view, 4, 8, 5);
 

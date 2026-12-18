@@ -29,7 +29,7 @@ public enum OtherChangesAnswer
 // The answer to a line-ending question, and whether to stop asking it.
 public sealed record LineEndingAnswer(LineEnding Ending, bool Remember);
 
-// The dialogs file handling asks, and how their answers turn into values. A null answer means cancelled.
+// The dialogs file handling asks, and how their answers turn into values. A null answer means canceled.
 public static class FileDialogs
 {
     public const string DoNotAskAgain = "doNotAskAgain";
@@ -151,6 +151,9 @@ public static class FileDialogs
         [new(SaveFirst, "Save...", IsDefault: true), new(Cancel, "Cancel")]);
 
     public static bool ToSaveFirst(DialogResult? result) => result?.Choice == SaveFirst;
+
+    public static DialogRequest ProjectNotFound(string path) =>
+        Message("Project Not Found", $"\"{path}\" no longer exists, so it will be removed from the recent projects.");
 
     // Notes the session named that no longer exist, listed after the session reopens.
     public static DialogRequest CouldNotReopen(IReadOnlyList<string> paths) =>

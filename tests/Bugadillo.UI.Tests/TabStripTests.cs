@@ -39,6 +39,47 @@ public sealed class TabStripTests : UiTestContext
     private static IElement TabElement(IRenderedComponent<TabStrip> strip, Tab tab) => strip.Find($"#tab-{tab.Id}");
 
     [Fact]
+    public async Task ASoftOpenedTab_IsMarked_UntilItsDoubleClicked()
+    {
+        var path = UserFolder.File("soft.md");
+        await File.WriteAllTextAsync(path, "# Soft");
+        await StartWorkspaceAsync();
+        await Workspace.OpenSoftAsync(path);
+        var strip = RenderStrip();
+        var tab = Workspace.ActiveTab!;
+        Assert.Contains("soft", TabElement(strip, tab).ClassList);
+
+        await TabElement(strip, tab).DoubleClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        strip.WaitForAssertion(() => Assert.DoesNotContain("soft", TabElement(strip, tab).ClassList));
+    }
+
+    [Fact]
+    public async Task TabsWithTheSameTitle_ShowWhatTellsThemApart()
+    {
+        Directory.CreateDirectory(UserFolder.File("Work"));
+        await OpenNoteTabAsync("plan.md", "# Plan");
+        await OpenNoteTabAsync(@"Work\plan.md", "# Plan");
+        await OpenNoteTabAsync("other.md", "# Other");
+
+        var strip = RenderStrip();
+
+        Assert.Equal(["…\\" + Path.GetFileName(UserFolder.Path), "…\\Work"], strip.FindAll(".tab-detail").Select(detail => detail.TextContent));
+    }
+
+    [Fact]
+    public async Task ANoteWhoseFileIsGone_IsMarkedMissing()
+    {
+        var a = await OpenNoteTabAsync("a.md", "# A");
+        var strip = RenderStrip();
+        File.Delete(a.Document!.NotePath!);
+
+        _ = strip.InvokeAsync(() => Watcher.Gone!());
+
+        strip.WaitForAssertion(() => Assert.Equal("tab active missing", TabElement(strip, a).ClassName));
+    }
+
+    [Fact]
     public async Task ShowsEachTab_MarkingTheActiveUnsavedAndPinnedOnes()
     {
         var a = await OpenNoteTabAsync("a.md", "# A");
@@ -107,7 +148,7 @@ public sealed class TabStripTests : UiTestContext
         var a = await OpenNoteTabAsync("a.md", "# A");
         Workspace.NewTab();
         var page = Workspace.ActiveTab!;
-        Workspace.ShowProjectSettings(a);
+        await Workspace.ShowProjectSettingsAsync(a);
         var settings = Workspace.ActiveTab!;
         var strip = RenderStrip();
 
@@ -239,6 +280,71 @@ public sealed class NewTabPageTests : UiTestContext
         page.WaitForAssertion(() => Assert.Empty(page.FindAll(".file-list-item")));
         Assert.Empty(Workspace.RecentFiles);
         Assert.DoesNotContain(page.FindAll(".start-page-link"), link => link.TextContent == "Clear Recent Files");
+    }
+
+    [Fact]
+    public async Task RecentProjects_ListUnderRecentFiles_AndOpenRemoveOrClear()
+    {
+        await StartWorkspaceAsync();
+        var first = UserFolder.File("First");
+        var second = UserFolder.File("Second");
+        Directory.CreateDirectory(first);
+        Directory.CreateDirectory(second);
+        Services.GetRequiredService<UserData>().State.SetList("recentFiles", [UserFolder.File("note.md")]);
+        Services.GetRequiredService<UserData>().State.SetList("recentProjects", [second, first]);
+        var page = RenderPage();
+
+        Assert.Equal(["Recent Files", "Recent Projects"], page.FindAll(".start-page-section-title").Select(title => title.TextContent));
+        Assert.Equal(["note.md", "Second", "First"], page.FindAll(".file-list-name").Select(name => name.TextContent));
+        Assert.Equal(UserFolder.Path, page.FindAll(".file-list-folder > bdi")[1].TextContent);
+        await page.InvokeAsync(() => page.FindAll(".file-list-remove")[1].Click());
+        page.WaitForAssertion(() => Assert.Equal([first], Workspace.RecentProjects));
+
+        await page.InvokeAsync(() => page.FindAll(".file-list-item")[1].QuerySelector(".start-page-link")!.Click());
+        page.WaitForAssertion(() => Assert.Equal(first, Workspace.ProjectRoot));
+        Assert.Equal([first], Workspace.RecentProjects);
+
+        Workspace.NewTab();
+        var again = RenderPage();
+        await again.InvokeAsync(() => Link(again, "Clear Recent Projects").Click());
+        again.WaitForAssertion(() => Assert.Empty(Workspace.RecentProjects));
+        Assert.DoesNotContain(again.FindAll(".start-page-section-title"), title => title.TextContent == "Recent Projects");
+    }
+
+    [Fact]
+    public async Task EachRecentSection_StartsExpanded_AndItsChevronCollapsesOnlyThatSection()
+    {
+        await StartWorkspaceAsync();
+        Services.GetRequiredService<UserData>().State.SetList("recentFiles", [UserFolder.File("note.md")]);
+        Services.GetRequiredService<UserData>().State.SetList("recentProjects", [UserFolder.File("Project")]);
+        var page = RenderPage();
+        Assert.All(page.FindAll(".start-page-section-toggle"), toggle => Assert.Equal("true", toggle.GetAttribute("aria-expanded")));
+
+        await page.InvokeAsync(() => page.Find(".start-page-section-toggle").Click());
+
+        var sections = page.FindAll(".start-page-section");
+        Assert.Equal("Recent Files", sections[0].GetAttribute("aria-label"));
+        Assert.Contains("collapsed", sections[0].ClassList);
+        Assert.DoesNotContain("collapsed", sections[1].ClassList);
+        Assert.Equal("false", sections[0].QuerySelector(".start-page-section-toggle")!.GetAttribute("aria-expanded"));
+        Assert.Contains("chevron-right", sections[0].QuerySelector(".start-page-section-chevron")!.GetAttribute("style"));
+
+        await page.InvokeAsync(() => page.Find(".start-page-section-toggle").Click());
+        Assert.DoesNotContain("collapsed", page.Find(".start-page-section").ClassList);
+    }
+
+    [Fact]
+    public async Task OpenProjectFolder_OpensTheChosenFolderAsTheProject()
+    {
+        await StartWorkspaceAsync();
+        var project = UserFolder.File("Project");
+        Directory.CreateDirectory(project);
+        FileDialogs.FolderAnswers.Enqueue(project);
+        var page = RenderPage();
+
+        Link(page, "Open Project/Folder...").Click();
+
+        page.WaitForAssertion(() => Assert.Equal(project, Workspace.ProjectRoot));
     }
 }
 

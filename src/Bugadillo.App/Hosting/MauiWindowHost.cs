@@ -2,7 +2,7 @@ using Bugadillo.Core.Hosting;
 
 namespace Bugadillo.App.Hosting;
 
-// One of the app's windows. Closing it first asks ConfirmClose (unsaved changes); the close is cancelled while the
+// One of the app's windows. Closing it first asks ConfirmClose (unsaved changes); the close is canceled while the
 // question is open and repeated once it's answered yes. Once Windows is ending the user's session nothing is asked,
 // since the session and recovery copies are already written (see AppWindows). A window reopened from the session is
 // put back where it was when its native window is created.
@@ -47,6 +47,14 @@ public sealed class MauiWindowHost : IWindowHost
         if (Window is not null)
         {
             Window.Title = title;
+        }
+    });
+
+    public void BringToFront() => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        if (Window is not null)
+        {
+            Application.Current?.ActivateWindow(Window);
         }
     });
 

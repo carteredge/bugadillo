@@ -76,7 +76,8 @@ public sealed class ShortcutsTests
         Assert.All(zoomIn, binding => Assert.True(binding.Control && !binding.Shift && !binding.Alt));
         Assert.Equal(
             [
-                Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, Commands.Save, Commands.SaveAll, Commands.NewTab, Commands.NewWindow, Commands.CloseTab,
+                Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, Commands.Save, Commands.SaveAll, Commands.NewTab, Commands.NewWindow,
+                Commands.ToggleExplorer, Commands.FocusExplorer, Commands.CloseTab,
                 Commands.ReopenClosedTab, Commands.NextTab, Commands.PreviousTab, Commands.NextRecentTab, Commands.PreviousRecentTab,
                 Commands.SplitRight, .. Commands.FocusGroups,
                 Commands.FocusGroupLeft, Commands.FocusGroupRight, Commands.FocusGroupAbove, Commands.FocusGroupBelow,
@@ -110,11 +111,31 @@ public sealed class ShortcutsTests
     public void EveryCommandHasOneShortcutEntry() =>
         Assert.Equal(Shortcuts.All.Count, Shortcuts.All.Select(shortcut => shortcut.Command).Distinct().Count());
 
-    [Fact]
-    public void NoKeyIsBoundTwice()
+    // The explorer's keys apply only in its tree, so they may repeat keys used elsewhere, but not each other.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NoKeyIsBoundTwice_InTheTreeOrElsewhere(bool inTheTree)
     {
-        var chords = Shortcuts.All.SelectMany(shortcut => shortcut.Chords).ToList();
+        var chords = Shortcuts.All.Where(shortcut => (shortcut.Scope == ShortcutScope.Explorer) == inTheTree).SelectMany(shortcut => shortcut.Chords).ToList();
 
         Assert.Equal(chords.Count, chords.Distinct().Count());
+    }
+
+    [Fact]
+    public void APlainTextFile_HasNoCommentKey() =>
+        Assert.Equal(
+            Shortcuts.EditorBindings().Where(binding => binding.Command != Commands.ToggleComment).Select(binding => binding.Command),
+            Shortcuts.EditorBindings(plainText: true).Select(binding => binding.Command));
+
+    [Fact]
+    public void TheTreesKeys_FindTheirCommands()
+    {
+        Assert.Equal(Commands.ExplorerNewFile, Shortcuts.ExplorerCommandFor("N", control: true, shift: false, alt: false));
+        Assert.Equal(Commands.ExplorerDeletePermanently, Shortcuts.ExplorerCommandFor("Delete", control: false, shift: true, alt: false));
+        Assert.Equal(Commands.ExplorerRedo, Shortcuts.ExplorerCommandFor("z", control: true, shift: true, alt: false));
+        Assert.Null(Shortcuts.ExplorerCommandFor("n", control: false, shift: false, alt: false));
+        Assert.Equal("F2", Shortcuts.LabelFor(Commands.ExplorerRename));
+        Assert.All(Shortcuts.ExplorerBindings(), binding => Assert.DoesNotContain(binding, Shortcuts.ApplicationBindings()));
     }
 }

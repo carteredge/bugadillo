@@ -102,25 +102,31 @@ public sealed class FileWatcherTests : IDisposable
     }
 
     [Fact]
-    public async Task ReportsChanges_AndAFileGoneOrRenamedAway()
+    public async Task ReportsChanges_ARenameWithItsNewPath_AndAFileMovedAway()
     {
         var path = folder.File("note.md");
+        var otherFolder = Directory.CreateDirectory(folder.File("other")).FullName;
         await File.WriteAllTextAsync(path, "a");
         var changed = 0;
         var gone = 0;
-        using (new FileWatcher().Watch(path, () => Interlocked.Increment(ref changed), () => Interlocked.Increment(ref gone)))
+        string? renamedTo = null;
+        using (new FileWatcher().Watch(path, () => Interlocked.Increment(ref changed), () => Interlocked.Increment(ref gone), newPath => renamedTo = newPath))
         {
             await File.WriteAllTextAsync(path, "b");
             await WaitForAsync(() => changed > 0);
 
-            File.Move(path, folder.File("moved.md"));
-            await WaitForAsync(() => gone > 0);
+            File.Move(path, folder.File("renamed.md"));
+            await WaitForAsync(() => renamedTo is not null);
 
-            File.Move(folder.File("moved.md"), path);
+            File.Move(folder.File("renamed.md"), path);
             var changedBefore = changed;
             await WaitForAsync(() => changed > changedBefore);
+
+            File.Move(path, Path.Combine(otherFolder, "note.md"));
+            await WaitForAsync(() => gone > 0);
         }
 
+        Assert.Equal(folder.File("renamed.md"), renamedTo);
         Assert.True(changed >= 2);
         Assert.True(gone >= 1);
     }
@@ -131,7 +137,7 @@ public sealed class FileWatcherTests : IDisposable
         var path = folder.File("note.md");
         await File.WriteAllTextAsync(path, "a");
         var gone = 0;
-        using var watch = new FileWatcher().Watch(path, () => { }, () => Interlocked.Increment(ref gone));
+        using var watch = new FileWatcher().Watch(path, () => { }, () => Interlocked.Increment(ref gone), _ => { });
 
         File.Delete(path);
         await WaitForAsync(() => gone > 0);

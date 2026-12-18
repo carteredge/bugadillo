@@ -74,7 +74,7 @@ public sealed class DocumentPaneTests : UiTestContext
         Assert.True((await newTab.InvokeAsync(newTab.Instance.GetEditorStateAsync)).IsOtherPage);
 
         tab = await OpenNoteTabAsync("note.md", NoteText);
-        Workspace.ShowProjectSettings(tab);
+        await Workspace.ShowProjectSettingsAsync(tab);
         var settings = RenderPane(Workspace.ActiveTab!);
         Assert.NotNull(settings.Find(".settings-page"));
 
@@ -276,6 +276,23 @@ public sealed class DocumentPaneTests : UiTestContext
         Assert.Equal(new TabPlacement(3, 5, 2, IsPreview: true, 40), await pane.InvokeAsync(pane.Instance.GetPlacementAsync));
         pane.Render(parameters => parameters.Add(shown => shown.IsVisible, true).Add(shown => shown.IsActive, true));
         pane.WaitForAssertion(() => Assert.Single(previewModule.Invocations, invocation => invocation.Identifier == "scrollTo"));
+    }
+
+    [Fact]
+    public async Task ATabShownByASingleClickInTheExplorer_LeavesFocusAlone_OnlyThatOnce()
+    {
+        tab = await OpenNoteTabAsync("note.md", NoteText);
+        tab.LeavesFocus = true;
+        var pane = RenderPane(tab, isActive: false);
+        pane.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor"));
+
+        pane.Render(parameters => parameters.Add(shown => shown.IsVisible, true).Add(shown => shown.IsActive, true));
+        Assert.False(tab.LeavesFocus);
+        Assert.DoesNotContain(editorObject.Invocations, invocation => invocation.Identifier == "focus");
+
+        pane.Render(parameters => parameters.Add(shown => shown.IsActive, false));
+        pane.Render(parameters => parameters.Add(shown => shown.IsActive, true));
+        pane.WaitForAssertion(() => Assert.Contains(editorObject.Invocations, invocation => invocation.Identifier == "focus"));
     }
 
     [Fact]

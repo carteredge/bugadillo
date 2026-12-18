@@ -10,7 +10,18 @@ public sealed class MenuDefinitionsTests
     private static IEnumerable<MenuItem> AllMenus(IReadOnlyList<MenuItem> items) =>
         items.Where(item => item.Kind == MenuItemKind.Submenu).SelectMany(item => AllMenus(item.Items).Prepend(item));
 
-    private static IReadOnlyList<MenuItem> EditorContextMenus { get; } = [ContextMenus.Editor(isInList: false), ContextMenus.Editor(isInList: true)];
+    private static IReadOnlyList<MenuItem> EditorContextMenus { get; } =
+    [
+        ContextMenus.Editor(isInList: false), ContextMenus.Editor(isInList: true),
+        ContextMenus.ExplorerItem(), ContextMenus.ExplorerItem(opensScreen: true), ContextMenus.ExplorerSpace, ContextMenus.Explorer,
+    ];
+
+    [Fact]
+    public void AFileWithAScreen_CanBeEditedAsPlainText_FromTheTopOfItsMenu()
+    {
+        Assert.Equal(Commands.ExplorerEditAsPlainText, ContextMenus.ExplorerItem(opensScreen: true).Items[0].Command);
+        Assert.DoesNotContain(ContextMenus.ExplorerItem().Items, item => item.Command == Commands.ExplorerEditAsPlainText);
+    }
 
     private static string SortItems(MenuItem contextMenu) =>
         string.Join(", ", AllMenus(contextMenu.Items.Where(item => item.Label == "Sort").ToList())
@@ -117,7 +128,7 @@ public sealed class MenuDefinitionsTests
     {
         var paths = Enumerable.Range(1, 10).Select(number => $@"C:\R&D\note{number}.md").ToList();
 
-        var recent = MenuBar.Create(paths)[0].Items.Single(item => item.Label == "Open Recent File").Items;
+        var recent = MenuBar.Create(paths, [])[0].Items.Single(item => item.Label == "Open Recent File").Items;
 
         Assert.Equal(@"1 C:\R&D\note1.md", recent[0].Label);
         Assert.Equal('1', recent[0].AccessKey);
@@ -131,9 +142,29 @@ public sealed class MenuDefinitionsTests
     }
 
     [Fact]
+    public void RecentProjects_ListLikeRecentFiles_WithTheirOwnCommands()
+    {
+        var recent = MenuBar.Create([], [@"C:\Notes", @"D:\Work"])[0].Items.Single(item => item.Label == "Open Recent Project").Items;
+
+        Assert.Equal([@"1 C:\Notes", @"2 D:\Work", "", "Clear Recent Projects"], recent.Select(item => item.Label));
+        Assert.Equal((Commands.OpenRecentProject, @"D:\Work"), (recent[1].Command, recent[1].Argument));
+        Assert.Equal(Commands.ClearRecentProjects, recent[3].Command);
+        var empty = Assert.Single(MenuBar.Create([], [])[0].Items.Single(item => item.Label == "Open Recent Project").Items);
+        Assert.Equal((MenuItemKind.Message, "No recent projects"), (empty.Kind, empty.Label));
+    }
+
+    [Fact]
+    public void TheExplorersMenu_ShowsAllFiles()
+    {
+        var item = Assert.Single(ContextMenus.Explorer.Items);
+
+        Assert.Equal((MenuItemKind.Toggle, Commands.ToggleShowAllFiles, 'A'), (item.Kind, item.Command, item.AccessKey));
+    }
+
+    [Fact]
     public void NoRecentFiles_SaysSo_RatherThanBeingAPlaceholder()
     {
-        var recent = MenuBar.Create([])[0].Items.Single(item => item.Label == "Open Recent File");
+        var recent = MenuBar.Create([], [])[0].Items.Single(item => item.Label == "Open Recent File");
 
         var message = Assert.Single(recent.Items);
         Assert.Equal((MenuItemKind.Message, "No recent files"), (message.Kind, message.Label));

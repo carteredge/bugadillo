@@ -132,21 +132,21 @@ public sealed class DialogServiceTests
             EditingDialogs.ToBlockSort(new DialogResult("inPlace", new Dictionary<string, int>()), new SortOptions(false)));
 
     [Fact]
-    public void ToBlockSort_Cancelled_IsNull()
+    public void ToBlockSort_Canceled_IsNull()
     {
         Assert.Null(EditingDialogs.ToBlockSort(null, new SortOptions(false)));
         Assert.Null(EditingDialogs.ToBlockSort(new DialogResult("cancel", new Dictionary<string, int>()), new SortOptions(false)));
     }
 
     [Fact]
-    public void ToCustomSort_Cancelled_IsNull()
+    public void ToCustomSort_Canceled_IsNull()
     {
         Assert.Null(EditingDialogs.ToCustomSort(null));
         Assert.Null(EditingDialogs.ToCustomSort(new DialogResult("cancel", new Dictionary<string, int>())));
     }
 
     [Fact]
-    public void ToTableSize_Cancelled_IsNull()
+    public void ToTableSize_Canceled_IsNull()
     {
         Assert.Null(EditingDialogs.ToTableSize(null));
         Assert.Null(EditingDialogs.ToTableSize(new DialogResult("cancel", new Dictionary<string, int>())));
@@ -161,7 +161,7 @@ public sealed class DialogServiceTests
         Assert.Equal(expected, EditingDialogs.ToFootnoteClearing(new DialogResult(choice, new Dictionary<string, int>())));
 
     [Fact]
-    public void ToFootnoteClearing_Cancelled_IsNull() =>
+    public void ToFootnoteClearing_Canceled_IsNull() =>
         Assert.Null(EditingDialogs.ToFootnoteClearing(null));
 
     [Fact]

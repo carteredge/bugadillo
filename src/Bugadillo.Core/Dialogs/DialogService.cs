@@ -39,7 +39,7 @@ public sealed record DialogResult(string Choice, IReadOnlyDictionary<string, int
 }
 
 // One dialog at a time, shown by the window's dialog host. A caller awaits the user's answer; null means the
-// dialog was cancelled (Esc, or a request that replaced it).
+// dialog was canceled (Esc, or a request that replaced it).
 public sealed class DialogService
 {
     private TaskCompletionSource<DialogResult?>? pending;

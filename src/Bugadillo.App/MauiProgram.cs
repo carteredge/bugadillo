@@ -10,6 +10,7 @@ using Bugadillo.Core.Settings;
 using Bugadillo.Core.Keyboard;
 using Bugadillo.Core.Logging;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Spelling;
 using Bugadillo.Core.Tabs;
@@ -54,10 +55,17 @@ public static class MauiProgram
         builder.Services.AddScoped<WindowLayout>();
         builder.Services.AddScoped<DialogService>();
         builder.Services.AddScoped<ApplicationCommands>();
+        builder.Services.AddSingleton<OpenProjects>();
         builder.Services.AddSingleton<OpenNotes>();
         builder.Services.AddSingleton<OpenWindows>();
+        builder.Services.AddScoped<ExplorerTree>();
+        builder.Services.AddSingleton<ProjectHistories>();
+        builder.Services.AddScoped<ExplorerOperations>();
         builder.Services.AddScoped<Workspace>();
         builder.Services.AddScoped<LinkFollower>();
+        builder.Services.AddSingleton<NoteTexts>();
+        builder.Services.AddSingleton<LinkSuggestions>();
+        builder.Services.AddSingleton<BrokenLinks>();
         builder.Services.AddScoped<SpellChecker>();
         builder.Services.AddScoped(services => new RememberedPreferences(
             services.GetRequiredService<UserData>(),
@@ -72,10 +80,13 @@ public static class MauiProgram
         builder.Services.AddScoped<IWindowHost>(services => services.GetRequiredService<WindowConnection>());
         builder.Services.AddScoped<IFileDrops>(services => services.GetRequiredService<WindowConnection>());
         builder.Services.AddSingleton<IFileWatcher, FileWatcher>();
+        builder.Services.AddSingleton<IFolderWatcher, FolderWatcher>();
         builder.Services.AddSingleton<IShellLauncher, ShellLauncher>();
         builder.Services.AddSingleton<LocalImageServer>();
 #if WINDOWS
         builder.Services.AddSingleton<ISystemFileDialogs, Platforms.Windows.WindowsFileDialogs>();
+        builder.Services.AddSingleton<IRecycleBin, Platforms.Windows.WindowsRecycleBin>();
+        builder.Services.AddSingleton<IFileClipboard, Platforms.Windows.WindowsFileClipboard>();
 #endif
 
 #if DEBUG

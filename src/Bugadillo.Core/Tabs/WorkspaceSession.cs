@@ -27,8 +27,29 @@ public sealed partial class Workspace
     // The window as it is now, with the positions last read. Only notes saved to a file are kept unless keepUnsaved:
     // then untitled notes are kept too, and each note names its recovery copy, for a crash or a Windows restart.
     // The recovery tab isn't kept; it's made again from the copies at the next launch.
-    public SavedWindow Capture(bool keepUnsaved) =>
-        new(Save(Layout.Root, keepUnsaved), Groups.ToList().IndexOf(ActiveGroup), window.Frame, window.DesktopId);
+    public SavedWindow Capture(bool keepUnsaved) => new(
+        Save(Layout.Root, keepUnsaved),
+        Groups.ToList().IndexOf(ActiveGroup),
+        window.Frame,
+        window.DesktopId,
+        ProjectRoot,
+        ProjectRoot is null ? null : explorer.ExpandedFolders);
+
+    // The window for the session, and, with a project open, what to remember of its project; read together, with
+    // fresh positions.
+    public async Task<(SavedWindow Session, SavedWindow? Project)> CaptureWithProjectAsync(bool keepUnsaved)
+    {
+        (SavedWindow, SavedWindow?) captured = default;
+        await dispatch(async () =>
+        {
+            await RefreshPlacementsAsync();
+            captured = (Capture(keepUnsaved), ProjectState());
+        });
+        return captured;
+    }
+
+    // The same, with the positions last read, for when there's no time to read them again.
+    public (SavedWindow Session, SavedWindow? Project) CaptureWithProject(bool keepUnsaved) => (Capture(keepUnsaved), ProjectState());
 
     private async Task RefreshPlacementsAsync()
     {
@@ -79,7 +100,7 @@ public sealed partial class Workspace
         TabKind.NewTab => new SavedTab(TabKind.NewTab, IsPinned: tab.IsPinned),
         TabKind.ProjectSettings when tab.Document!.NotePath is { } path => new SavedTab(TabKind.ProjectSettings, path, IsPinned: tab.IsPinned),
         TabKind.Note when keepUnsaved || tab.Document!.NotePath is not null =>
-            new SavedTab(TabKind.Note, tab.Document!.NotePath, keepUnsaved ? tab.Document.RecoveryId : null, tab.IsPinned, tab.Placement),
+            new SavedTab(TabKind.Note, tab.Document!.NotePath, keepUnsaved || tab.Document.IsMissing ? tab.Document.RecoveryId : null, tab.IsPinned, tab.Placement, tab.IsSoft),
         _ => null,
     };
 
@@ -92,9 +113,15 @@ public sealed partial class Workspace
         {
             restore.RecoveryLoad ??= ListRecoveryCopiesAsync();
             await restore.RecoveryLoad;
+            var missing = new List<string>();
+            await ReopenProjectAsync(saved, missing);
             var documents = new List<NoteDocument?>();
-            await OpenSavedNotesAsync(saved.Layout, documents);
+            await OpenSavedNotesAsync(saved.Layout, documents, missing);
             ShowRestored(saved, documents);
+            foreach (var path in missing)
+            {
+                restore.AddMissing(path);
+            }
         }
         finally
         {
@@ -108,7 +135,7 @@ public sealed partial class Workspace
         }
 
         await restore.AllWindowsDone;
-        if (RecoveryCopies.Count > 0)
+        if (DiscardUneditedCopies())
         {
             Add(new Tab(TabKind.Recovery, null), ActiveGroup, after: null);
         }
@@ -119,22 +146,48 @@ public sealed partial class Workspace
         }
     }
 
+    // The window's project, opened before its notes so they get its settings. A project folder that's gone is listed
+    // with the missing notes.
+    private async Task ReopenProjectAsync(SavedWindow saved, List<string> missing)
+    {
+        if (saved.Project is not { } folder)
+        {
+            return;
+        }
+
+        if (!Directory.Exists(folder))
+        {
+            missing.Add(folder);
+            return;
+        }
+
+        UseProject(folder, saved.ExpandedFolders);
+        await notes.RefreshProjectsAsync();
+    }
+
     // Each note tab's note, held for it, in layout order; null for one that couldn't be reopened.
-    private async Task OpenSavedNotesAsync(SavedNode node, List<NoteDocument?> documents)
+    private async Task OpenSavedNotesAsync(SavedNode node, List<NoteDocument?> documents, List<string> missing)
     {
         switch (node)
         {
             case SavedSplit split:
                 foreach (var child in split.Children)
                 {
-                    await OpenSavedNotesAsync(child, documents);
+                    await OpenSavedNotesAsync(child, documents, missing);
                 }
 
                 break;
             case SavedGroup group:
-                foreach (var tab in group.Tabs.Where(tab => tab.Kind == TabKind.Note))
+                foreach (var tab in group.Tabs)
                 {
-                    documents.Add(await OpenSavedNoteAsync(tab));
+                    if (tab.Kind == TabKind.Note)
+                    {
+                        documents.Add(await OpenSavedNoteAsync(tab, missing));
+                    }
+                    else if (tab.Kind == TabKind.ProjectSettings)
+                    {
+                        documents.Add(projects.RootFor(tab.Path) is { } root ? await ProjectSettingsDocumentAsync(root) : null);
+                    }
                 }
 
                 break;
@@ -143,7 +196,7 @@ public sealed partial class Workspace
 
     // A note already reopened for another tab is shared. Otherwise a recovery copy of the tab's unsaved changes comes
     // back in place, and failing that, the file is opened. An untitled note with no copy had nothing to keep.
-    private async Task<NoteDocument?> OpenSavedNoteAsync(SavedTab saved)
+    private async Task<NoteDocument?> OpenSavedNoteAsync(SavedTab saved, List<string> missing)
     {
         if (saved.RecoveryId is { } id)
         {
@@ -165,7 +218,11 @@ public sealed partial class Workspace
 
         if (!File.Exists(path))
         {
-            restore.AddMissing(path);
+            if (!missing.Any(listed => RecentItems.SamePath(listed, path)))
+            {
+                missing.Add(path);
+            }
+
             return null;
         }
 
@@ -175,9 +232,13 @@ public sealed partial class Workspace
     private void ShowRestored(SavedWindow saved, IReadOnlyList<NoteDocument?> documents)
     {
         var opened = new Queue<NoteDocument?>(documents);
-        if (Build(saved.Layout, opened, documents.OfType<NoteDocument>().ToList()) is not { } root)
+        if (Build(saved.Layout, opened) is not { } root)
         {
-            NewTab();
+            if (!AllTabs.Any())
+            {
+                NewTab();
+            }
+
             return;
         }
 
@@ -190,19 +251,19 @@ public sealed partial class Workspace
 
     // Null for a part left with no tabs. A split left with one part gives its place to that part, and a part that's a
     // split running the same way joins its parent's children.
-    private LayoutNode? Build(SavedNode node, Queue<NoteDocument?> opened, IReadOnlyList<NoteDocument> windowNotes) => node switch
+    private LayoutNode? Build(SavedNode node, Queue<NoteDocument?> opened) => node switch
     {
-        SavedSplit split => Build(split, opened, windowNotes),
-        _ => Build((SavedGroup)node, opened, windowNotes),
+        SavedSplit split => Build(split, opened),
+        _ => Build((SavedGroup)node, opened),
     };
 
-    private LayoutNode? Build(SavedSplit saved, Queue<NoteDocument?> opened, IReadOnlyList<NoteDocument> windowNotes)
+    private LayoutNode? Build(SavedSplit saved, Queue<NoteDocument?> opened)
     {
         var parts = new List<(LayoutNode Node, double Size)>();
         for (var index = 0; index < saved.Children.Count; index++)
         {
             var size = index < saved.Sizes.Count ? saved.Sizes[index] : 0;
-            switch (Build(saved.Children[index], opened, windowNotes))
+            switch (Build(saved.Children[index], opened))
             {
                 case LayoutSplit inner when inner.Orientation == saved.Orientation:
                     parts.AddRange(inner.Children.Zip(inner.Sizes, (child, share) => (child, share * size)));
@@ -228,13 +289,13 @@ public sealed partial class Workspace
         return split;
     }
 
-    private TabGroup? Build(SavedGroup saved, Queue<NoteDocument?> opened, IReadOnlyList<NoteDocument> windowNotes)
+    private TabGroup? Build(SavedGroup saved, Queue<NoteDocument?> opened)
     {
         var group = new TabGroup();
         Tab? active = null;
         for (var index = 0; index < saved.Tabs.Count; index++)
         {
-            if (Build(saved.Tabs[index], opened, windowNotes) is not { } tab)
+            if (Build(saved.Tabs[index], opened) is not { } tab)
             {
                 continue;
             }
@@ -256,14 +317,14 @@ public sealed partial class Workspace
         return group;
     }
 
-    private static Tab? Build(SavedTab saved, Queue<NoteDocument?> opened, IReadOnlyList<NoteDocument> windowNotes)
+    private static Tab? Build(SavedTab saved, Queue<NoteDocument?> opened)
     {
         var tab = saved.Kind switch
         {
             TabKind.NewTab => new Tab(TabKind.NewTab, null),
-            TabKind.Note when opened.Dequeue() is { } note => new Tab(TabKind.Note, note) { StartPlacement = saved.Placement, Placement = saved.Placement },
-            TabKind.ProjectSettings when saved.Path is { } path && windowNotes.FirstOrDefault(note => note.NotePath is { } notePath && RecentItems.SamePath(notePath, path)) is { } note =>
-                new Tab(TabKind.ProjectSettings, note),
+            TabKind.Note when opened.Dequeue() is { } note =>
+                new Tab(TabKind.Note, note) { StartPlacement = saved.Placement, Placement = saved.Placement, IsSoft = saved.IsSoft && !note.IsDirty },
+            TabKind.ProjectSettings when opened.Dequeue() is { } settings => new Tab(TabKind.ProjectSettings, settings),
             _ => null,
         };
         if (tab is not null)

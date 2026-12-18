@@ -1,6 +1,7 @@
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Microsoft.Extensions.Logging;
 
@@ -11,8 +12,6 @@ namespace Bugadillo.Core.Documents;
 // through the dispatcher of the window it was last used in, where its dialogs show too.
 public sealed class NoteDocument : IDisposable
 {
-    public const string ProjectFileName = "project.bdproj";
-
     private readonly ISystemFileDialogs fileDialogs;
     private readonly IFileWatcher watcher;
     private readonly SettingDefinitions definitions;
@@ -20,6 +19,7 @@ public sealed class NoteDocument : IDisposable
     private readonly UserData userData;
     private readonly RecoveryStore recovery;
     private readonly RecoveryList listedCopies;
+    private readonly OpenProjects projects;
     private readonly TimeProvider clock;
     private readonly ILogger logger;
     private Func<Func<Task>, Task> dispatch;
@@ -43,6 +43,7 @@ public sealed class NoteDocument : IDisposable
         SavingSettings saving,
         UserData userData,
         RecoveryList listedCopies,
+        OpenProjects projects,
         TimeProvider clock,
         ILogger logger,
         Func<Func<Task>, Task> dispatch)
@@ -53,6 +54,7 @@ public sealed class NoteDocument : IDisposable
         this.saving = saving;
         this.userData = userData;
         this.listedCopies = listedCopies;
+        this.projects = projects;
         this.clock = clock;
         this.logger = logger;
         this.dispatch = dispatch;
@@ -70,6 +72,10 @@ public sealed class NoteDocument : IDisposable
 
     // The text was replaced from a file: opened, restored, or reloaded after an outside change.
     public event Action? NoteLoaded;
+
+    // Runs after each save to the note's file, before the save finishes (OpenNotes refreshes a project's notes when its
+    // project file is saved as text).
+    public Func<Task>? AfterSaveAsync { get; set; }
 
     // The project or program setting for spellcheck changed while the note stayed open. Opening the note (and so
     // loading its project) doesn't count.
@@ -93,6 +99,14 @@ public sealed class NoteDocument : IDisposable
 
     public bool IsDirty { get; private set; }
 
+    // Edited in the editor's plain mode, by its extension (ExplorerItemKinds.PlainTextExtensions). Its title is its
+    // file name.
+    public bool IsPlainText => !IsProjectSettings && ExplorerItemKinds.IsPlainText(NotePath);
+
+    // The note's file was deleted or moved somewhere untracked. The note stays open, crossed out, and is unsaved only
+    // if it was edited; saving it creates the file again.
+    public bool IsMissing { get; private set; }
+
     // The ID of this opening's recovery copy, which the session records so a crash can bring the changes back.
     public string RecoveryId => recoveryKey.Id;
 
@@ -112,6 +126,10 @@ public sealed class NoteDocument : IDisposable
 
     public string? NoteFolder => NotePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(NotePath));
 
+    // The root of the open project this note is in. Null for an untitled note or one outside every open project, which
+    // uses program settings only.
+    public string? ProjectRoot => projects.RootFor(NotePath);
+
     // Runs when Scheduler.DueAt passes: saves with Auto Save, otherwise writes a recovery copy. The title is
     // refreshed then too, so headings typed are picked up after a pause rather than on every keystroke.
     public async Task RunDueWorkAsync()
@@ -125,7 +143,11 @@ public sealed class NoteDocument : IDisposable
         Scheduler.Written();
         var text = Text.Text;
         UpdateTitle(text);
-        if (!IsDirty)
+        if (!IsDirty && IsMissing)
+        {
+            await WriteRecoveryCopyAsync(text, isUnedited: true);
+        }
+        else if (!IsDirty)
         {
             DeleteRecoveryCopy(recoveryKey);
         }
@@ -199,7 +221,52 @@ public sealed class NoteDocument : IDisposable
         }
 
         UpdateTitle(copy.Text);
-        SetDirty(content?.Text != copy.Text);
+        IsMissing = path is not null && content is null;
+        if (copy.IsUnedited && IsMissing)
+        {
+            Text.MarkSaved(copy.Text);
+        }
+
+        SetDirty(!(copy.IsUnedited && IsMissing) && content?.Text != copy.Text);
+    }
+
+    // Project Settings' own document: it stands for the project's file, so its settings and project are the project's,
+    // but it's never read, watched, edited, or saved as a note. A Project Settings tab holds one.
+    public bool IsProjectSettings { get; private set; }
+
+    public async Task ShowProjectSettingsAsync(string root)
+    {
+        IsProjectSettings = true;
+        NotePath = ProjectFile.In(root);
+        recoveryKey = RecoveryKey.For(NotePath);
+        await ReloadProjectAsync();
+    }
+
+    // The note's file was renamed or moved by the explorer, or renamed by another program: the note follows it, even
+    // when only the case of its name changed.
+    public async Task MoveToAsync(string path)
+    {
+        if (NotePath is null || NotePath == path)
+        {
+            return;
+        }
+
+        var oldPath = NotePath;
+        NotePath = path;
+        recoveryKey = recoveryKey with { NotePath = path };
+        if (UnsavedCopy() is { } copy)
+        {
+            await WriteRecoveryCopyAsync(copy.Text, copy.IsUnedited);
+        }
+
+        Watch();
+        await ReloadProjectAsync();
+        UpdateTitle(titleText);
+        Changed?.Invoke();
+        if (RecentFiles.Any(recent => RecentItems.SamePath(recent, oldPath)))
+        {
+            await RememberRecentFilesAsync(RecentFiles.Select(recent => RecentItems.SamePath(recent, oldPath) ? path : recent).ToList());
+        }
     }
 
     // Read-only notes can't be saved over; Save As still works.
@@ -279,7 +346,14 @@ public sealed class NoteDocument : IDisposable
 
     // A recovery copy of the unsaved changes as they are now, for when there's no time to wait for the next one, such
     // as Windows ending the session. Null when there's nothing unsaved, or recovery copies are off.
-    public RecoveryCopy? UnsavedCopy() => IsDirty && Settings.RecoveryCopies ? new RecoveryCopy(recoveryKey, Text.Text, clock.GetUtcNow()) : null;
+    // A note whose file is gone always has one, so its crossed-out tab can come back.
+    public RecoveryCopy? UnsavedCopy() => IsMissing || (IsDirty && Settings.RecoveryCopies)
+        ? new RecoveryCopy(recoveryKey, Text.Text, clock.GetUtcNow(), IsUnedited: IsMissing && !IsDirty)
+        : null;
+
+    // For a note whose file is gone, at a normal exit, after its unsaved changes were saved or not: a copy of the text
+    // last saved, so the note comes back crossed out without the changes the user chose not to keep.
+    public RecoveryCopy? MissingCopy() => IsMissing ? new RecoveryCopy(recoveryKey, Text.SavedText ?? Text.Text, clock.GetUtcNow(), IsUnedited: true) : null;
 
     // The note is closing without its changes, so its recovery copy goes too.
     public void DiscardChanges() => DeleteRecoveryCopy(recoveryKey);
@@ -295,15 +369,15 @@ public sealed class NoteDocument : IDisposable
         return FileDialogs.ToSaveFirst(await Dialogs.ShowAsync(FileDialogs.SaveFirstFor(reason))) && await SaveAsAsync();
     }
 
-    // The project file beside the note, created when first needed. Null for an untitled note.
+    // The project file in the note's project root, created when first needed. Null for a note with no project.
     public async Task<YamlSettingsFile?> ProjectFileAsync()
     {
-        if (NoteFolder is null)
+        if (ProjectRoot is not { } root)
         {
             return null;
         }
 
-        return Project ??= await YamlSettingsFile.LoadAsync(Path.Combine(NoteFolder, ProjectFileName));
+        return Project ??= await YamlSettingsFile.LoadAsync(ProjectFile.In(root));
     }
 
     public void ApplySettings()
@@ -351,11 +425,11 @@ public sealed class NoteDocument : IDisposable
     }
 
     public bool SharesProjectWith(NoteDocument other) =>
-        other == this || (NoteFolder is { } folder && other.NoteFolder is { } otherFolder && RecentItems.SamePath(folder, otherFolder));
+        other == this || (ProjectRoot is { } root && other.ProjectRoot is { } otherRoot && ProjectPaths.Same(root, otherRoot));
 
     private async Task ReadProjectAsync()
     {
-        var projectPath = NoteFolder is null ? null : Path.Combine(NoteFolder, ProjectFileName);
+        var projectPath = ProjectRoot is { } root ? ProjectFile.In(root) : null;
         Project = projectPath is not null && File.Exists(projectPath) ? await YamlSettingsFile.LoadAsync(projectPath) : null;
         if (Project?.Error is { } error)
         {
@@ -407,6 +481,7 @@ public sealed class NoteDocument : IDisposable
         fileChangedAfterCopy = false;
         Scheduler.Written();
         IsDirty = false;
+        IsMissing = false;
         titleText = content?.Text ?? "";
         Watch();
         ApplySettings();
@@ -474,12 +549,41 @@ public sealed class NoteDocument : IDisposable
         Scheduler.Written();
         UpdateTitle(text);
         SetDirty(Text.IsDirty);
+        SetMissing(false);
+        if (AfterSaveAsync is { } afterSave)
+        {
+            await afterSave();
+        }
+
         await RememberRecentFilesAsync(RecentItems.Add(RecentFiles, path, saving.RecentItemLimit));
+        await StartProjectFileAsync();
         return true;
     }
 
+    // Saving a note in an open project creates the project's file if it has none, which marks the folder as a
+    // project. A file that can't be written is logged; the note itself was saved.
+    private async Task StartProjectFileAsync()
+    {
+        if (ProjectRoot is not { } root || File.Exists(ProjectFile.In(root)))
+        {
+            return;
+        }
+
+        try
+        {
+            var project = YamlSettingsFile.Parse(ProjectFile.In(root), "");
+            ProjectFile.Start(project);
+            await project.SaveAsync();
+            Project = project;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception, "Couldn't create the project file in {Folder}.", root);
+        }
+    }
+
     // The ending a save uses. A file whose endings differ from the setting asks once per opening, unless an
-    // answer was remembered. Null means the user cancelled the save.
+    // answer was remembered. Null means the user canceled the save.
     private async Task<LineEnding?> LineEndingForAsync()
     {
         var setting = Settings.LineEnding;
@@ -542,11 +646,11 @@ public sealed class NoteDocument : IDisposable
         return FileDialogs.ResolveMixedAnswer(answer, setting);
     }
 
-    private async Task WriteRecoveryCopyAsync(string text)
+    private async Task WriteRecoveryCopyAsync(string text, bool isUnedited = false)
     {
         try
         {
-            await recovery.WriteAsync(recoveryKey, text, clock.GetUtcNow());
+            await recovery.WriteAsync(recoveryKey, text, clock.GetUtcNow(), isUnedited);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -557,7 +661,7 @@ public sealed class NoteDocument : IDisposable
     private void Watch()
     {
         watch?.Dispose();
-        watch = NotePath is null ? null : watcher.Watch(NotePath, () => dispatch(CheckDiskAsync), () => dispatch(CheckDiskAsync));
+        watch = NotePath is null ? null : watcher.Watch(NotePath, () => dispatch(CheckDiskAsync), () => dispatch(CheckDiskAsync), path => dispatch(() => MoveToAsync(path)));
     }
 
     // Our own saves also stir the watcher, so the file is compared with what was last read or written.
@@ -597,6 +701,7 @@ public sealed class NoteDocument : IDisposable
     {
         var reload = !IsDirty || FileDialogs.ToOutsideChange(await Dialogs.ShowAsync(FileDialogs.OutsideChange(Title))) == OutsideChangeAnswer.Reload;
         diskContent = content;
+        SetMissing(false);
         chosenLineEnding = null;
         if (reload)
         {
@@ -613,16 +718,33 @@ public sealed class NoteDocument : IDisposable
         }
     }
 
+    // The app itself removed the file (a delete in the explorer), so the note is crossed out without a message: the user
+    // knows what they did (the engineer's choice). False if it was already marked.
+    public async Task<bool> MarkMissingAsync()
+    {
+        if (diskContent is null || NotePath is null || File.Exists(NotePath))
+        {
+            return false;
+        }
+
+        diskContent = null;
+        SetMissing(true);
+        if (!IsDirty)
+        {
+            await WriteRecoveryCopyAsync(Text.Text, isUnedited: true);
+        }
+
+        return true;
+    }
+
+    // Another program removed the file.
     private async Task HandleFileGoneAsync()
     {
-        if (diskContent is null)
+        if (!await MarkMissingAsync())
         {
             return;
         }
 
-        diskContent = null;
-        Text.MarkUnsaved();
-        SetDirty(true);
         await Dialogs.ShowAsync(FileDialogs.Message("File Not Found",
             $"\"{NotePath}\" was deleted or moved by another program. The note is still open; saving it creates the file again."));
     }
@@ -663,6 +785,17 @@ public sealed class NoteDocument : IDisposable
         await UserFiles.SaveAsync(userData.State, Dialogs, logger);
     }
 
+    private void SetMissing(bool isMissing)
+    {
+        if (IsMissing == isMissing)
+        {
+            return;
+        }
+
+        IsMissing = isMissing;
+        Changed?.Invoke();
+    }
+
     private void SetDirty(bool isDirty)
     {
         if (IsDirty == isDirty)
@@ -678,7 +811,7 @@ public sealed class NoteDocument : IDisposable
     private void UpdateTitle(string text)
     {
         titleText = text;
-        var title = NoteTitle.For(text, NotePath, Settings.LowestTitleHeadingLevel);
+        var title = IsPlainText ? Path.GetFileName(NotePath!) : NoteTitle.For(text, NotePath, Settings.LowestTitleHeadingLevel);
         if (Title == title)
         {
             return;

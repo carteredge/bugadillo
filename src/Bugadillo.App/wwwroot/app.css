@@ -24,6 +24,7 @@
     --editor-background: var(--background);
     --editor-caret: #1f1f1f;
     --misspelling-underline: #d13438;
+    --broken-link-underline: #c19c00;
     --editor-font: var(--code-font);
 }
 

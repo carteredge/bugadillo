@@ -111,6 +111,51 @@ describe("createEditor", () => {
         editor.destroy();
     });
 
+    it("edits a plain text file without Markdown, link following, or spellcheck", async () => {
+        const dotnet = fakeDotnet({ CheckSpelling: () => [] });
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "# [a](b.md) teh", dotnet, { ...options, plain: true });
+        const view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+        view.posAtCoords = () => 5;
+
+        view.contentDOM.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, ctrlKey: true }));
+        await editor.recheckSpelling();
+
+        expect(parent.querySelector(".cm-content").getAttribute("aria-label")).toBe("Text");
+        expect(ensureSyntaxTree(view.state, view.state.doc.length)?.length ?? 0).toBe(0);
+        expect(dotnet.invokeMethodAsync).not.toHaveBeenCalledWith("FollowLink", expect.anything());
+        expect(dotnet.invokeMethodAsync).not.toHaveBeenCalledWith("CheckSpelling", expect.anything());
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(dotnet.invokeMethodAsync).not.toHaveBeenCalledWith("FindBrokenLinks", expect.anything());
+        view.dispatch({ changes: { from: view.state.doc.length, insert: " [" }, selection: { anchor: view.state.doc.length + 2 }, userEvent: "input.type" });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(dotnet.invokeMethodAsync).not.toHaveBeenCalledWith("SuggestNotes");
+        editor.destroy();
+    });
+
+    it("checks a note's links and suggests links while one is typed", async () => {
+        const dotnet = fakeDotnet({
+            FindBrokenLinks: () => [{ start: 0, end: 9 }],
+            SuggestNotes: () => [{ title: "B", location: "b.md", link: "b.md" }],
+            SuggestHeadingsByName: () => [],
+            SuggestHeadingsByLink: () => [],
+        });
+        const parent = document.createElement("div");
+        document.body.append(parent);
+        const editor = createEditor(parent, "[a](x.md)", dotnet, { ...options, brokenLinkDelay: 0 });
+        const view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+
+        await vi.waitFor(() => expect(parent.querySelector(".bd-broken-link")?.textContent).toBe("[a](x.md)"));
+        view.dispatch({ changes: { from: 9, insert: " [" }, selection: { anchor: 11 }, userEvent: "input.type" });
+        await vi.waitFor(() => expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("SuggestNotes"));
+        view.dispatch({ changes: { from: 11, insert: "#" }, selection: { anchor: 12 }, userEvent: "input.type" });
+        await vi.waitFor(() => expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("SuggestHeadingsByName", "[a](x.md) [#", ""));
+        view.dispatch({ changes: { from: 12, insert: "](b.md#" }, selection: { anchor: 19 }, userEvent: "input.type" });
+        await vi.waitFor(() => expect(dotnet.invokeMethodAsync).toHaveBeenCalledWith("SuggestHeadingsByLink", "[a](x.md) [#](b.md#", "b.md"));
+        editor.destroy();
+    });
+
     it("asks .NET which words are misspelled, and applies edits only to the text they were made from", async () => {
         const dotnet = fakeDotnet({ CheckSpelling: () => [] });
         const parent = document.createElement("div");

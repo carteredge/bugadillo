@@ -142,7 +142,7 @@ exports:
 ```
 
 - Every key is optional. A missing key uses the program setting or the built-in default.
-- **When it's created:** opening a folder writes nothing to it. The project file is created with `version: 1` the first time the user changes a project setting from its default. Once projects can be opened from the explorer, saving any file in the project will also create it (see plan.md, "File handling until projects exist").
+- **When it's created:** opening a project writes nothing to its folder. The project file is created with `version: 1` the first time a note in the open project is saved, or a project setting is changed from its default, if there's none.
 
 ## Bookmarks
 
@@ -295,7 +295,7 @@ Data/
 ├── trust.yaml             Files and projects trusted to run scripts
 ├── projects/
 │   └── <project-id>/
-│       ├── state.yaml     Per-user state for the project: open tabs, explorer expansion, unkept dog-ears
+│       ├── state.json     Per-user state for the project: its window's tabs and expanded folders
 │       └── bookmarks.yaml Bookmarks and dog-ears, when the project uses bookmarks.location: user
 ├── recovery/
 │   └── <project-id>/      Recovery copies, mirroring project-relative paths
@@ -303,10 +303,11 @@ Data/
 ```
 
 - `<project-id>` is a hash of the project's full path. That gives each project a stable folder without writing an ID into the project.
-- **Until projects can be opened** (the project explorer task), `recovery/` is flat. Each copy is `<id>.md`, with `<id>.yaml` beside it giving the note's `path` (empty for an untitled note) and when it was `saved`. `<id>` is a random ID made each time a note is opened or created, so two copies of one file can be kept side by side (copies from before the recovery tab named a saved note's copy by a hash of its path, and an untitled one's `untitled-` and a random ID; they're still read).
+- **`projects/<project-id>/state.json`** is how a project's window was left when it was last open: the same JSON as one window of `session.json`, without the window's place on the desktop or unsaved notes. Opening the project again reads it. It's JSON, like `session.json`, rather than the YAML this plan first named. Unkept dog-ears will join it with the bookmarks task.
+- **`recovery/` is still flat**, though projects can now be opened: every copy names its note's full path and has its own ID, so per-project folders aren't needed yet. Each copy is `<id>.md`, with `<id>.yaml` beside it giving the note's `path` (empty for an untitled note), when it was `saved`, and `unedited: true` for the copy of a note whose file is gone but which has no unsaved edits (kept only so its crossed-out tab comes back; an unclaimed one is deleted at the next launch). `<id>` is a random ID made each time a note is opened or created, so two copies of one file can be kept side by side (copies from before the recovery tab named a saved note's copy by a hash of its path, and an untitled one's `untitled-` and a random ID; they're still read).
 - **`settings.yaml`** uses the same keys as the settings on the Project Settings page (such as `saving` and `notes.lowestTitleHeadingLevel`), plus `editor.wordWrap`, `zoom.percent`, and `startup.reopenFiles` ("Reopen files on start", `true` or `false`). File > App Settings will edit it; until then it's edited by hand, except for Auto Save, Word Wrap, and zoom, which the app writes when they change.
-- **`state.yaml`** holds `recentFiles`, `recentProjects`, `window.statusBar`, and the remembered line-ending answers `doNotAsk.lineEndings` (`convert` or `keep`) and `doNotAsk.mixedLineEndings` (`lf`, `crlf`, or `default`).
-- **`session.json`** is written by the app while it runs and when it closes (see design.md, "Session restore"). Each window has its `layout` (a tree of `split` and `group` parts, each group with its `tabs` and `activeTab`), its `activeGroup`, its `frame` (physical pixels, with `isMaximized`), and its `desktopId`. A note tab has its `path`, its `placement`, whether it `isPinned`, and, while the app runs, the `recoveryId` of its unsaved changes' copy. It's app-wide until projects can be opened; the per-project `state.yaml` below may take over a project's tabs then. Deleting it only means nothing reopens at the next launch.
+- **`state.yaml`** holds `recentFiles`, `recentProjects`, `window.statusBar`, `window.explorer` (whether the project explorer is shown), `window.explorerWidth` (its width in pixels; 0 is the default), `explorer.showAllFiles`, the remembered line-ending answers `doNotAsk.lineEndings` (`convert` or `keep`) and `doNotAsk.mixedLineEndings` (`lf`, `crlf`, or `default`), `doNotAsk.moveToRecycleBin` and `doNotAsk.deletePermanently` (`true` once the explorer's delete stops asking), and `doNotAsk.updateLinks.<project-id>` (`update` or `leave`, the remembered answer to updating links in that project).
+- **`session.json`** is written by the app while it runs and when it closes (see design.md, "Session restore"). Each window has its `layout` (a tree of `split` and `group` parts, each group with its `tabs` and `activeTab`), its `activeGroup`, its `frame` (physical pixels, with `isMaximized`), and its `desktopId`. A window with a project open also has its `project` (the project folder's path) and `expandedFolders` (relative to it). A note tab has its `path`, its `placement`, whether it `isPinned` and `isSoft` (soft-opened from the explorer), and, while the app runs, the `recoveryId` of its unsaved changes' copy; a crossed-out note (its file gone) keeps its `recoveryId` after the app closes too. A Project Settings tab has the `path` of its project's file (older sessions gave the path of the note it was opened from; either reopens it while the project is open). Deleting it only means nothing reopens at the next launch.
 - The app rewrites these files in LF, keeping keys it doesn't know. A file it can't parse is ignored, with a warning in the log, and isn't written over.
 - Program settings (`settings.yaml`) are kept separate from changing state (`state.yaml`), so a user can back up or copy their settings without their recent-files list.
 - `trust.yaml` is separate so it's easy to review or clear. Trust is keyed by full path.

@@ -78,6 +78,21 @@ public static class NoteLinks
 
     public static bool IsImage(string path) => ImageExtensions.Contains(Path.GetExtension(path));
 
+    // The link a note in this folder writes to the path: relative, or a file:/// address when it's on another drive.
+    public static string LinkFrom(string noteFolder, string path)
+    {
+        var relative = Path.GetRelativePath(noteFolder, path);
+        return Path.IsPathRooted(relative) ? FileAddress(relative) : Encode(relative.Replace('\\', '/'));
+    }
+
+    public static string FileAddress(string path) => "file:///" + Encode(path.Replace('\\', '/'));
+
+    private static string Encode(string path) => path
+        .Replace("%", "%25", StringComparison.Ordinal)
+        .Replace(" ", "%20", StringComparison.Ordinal)
+        .Replace("(", "%28", StringComparison.Ordinal)
+        .Replace(")", "%29", StringComparison.Ordinal);
+
     public static bool IsWebAddress(string address) =>
         Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri) && IsWebScheme(uri);
 

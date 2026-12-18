@@ -1,0 +1,200 @@
+/* The project explorer fills its column of the window. Its right edge is a handle for dragging the width. */
+.explorer {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+}
+
+.explorer-empty {
+    padding: 0.75rem;
+}
+
+.explorer-link {
+    padding: 0.25rem 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    cursor: pointer;
+}
+
+.explorer-link:hover,
+.explorer-link:focus-visible {
+    text-decoration: underline;
+}
+
+.explorer-header {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.explorer-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.explorer-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.explorer-button:hover,
+.explorer-button.on {
+    background: var(--control-hover);
+}
+
+.explorer-search {
+    margin: 0.375rem 0.5rem;
+    padding: 0.25rem 0.375rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+}
+
+.explorer-tree {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0.25rem 0;
+    outline: none;
+}
+
+/* Dragging rows with the pointer would otherwise select the page's text. */
+.explorer-row {
+    user-select: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.5rem 0.125rem calc(0.25rem + var(--depth) * 1rem);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.explorer-row:hover {
+    background: var(--control-background);
+}
+
+.explorer-row.selected {
+    background: var(--control-hover);
+}
+
+/* The selection is plainly blue only while the tree has the keyboard, and the focused row (where the keys move from)
+   is outlined. */
+.explorer-tree:focus-within .explorer-row.selected {
+    background: var(--selection-accent);
+}
+
+.explorer-tree:focus-within .explorer-row.focused {
+    outline: 1px solid var(--selection-accent-border);
+    outline-offset: -1px;
+}
+
+/* The label beside the pointer while rows are dragged: the item's name, or how many, with a + when Ctrl would copy.
+   explorer.js fills it in, shows it, and moves it; it's fixed to the window, so it can follow the pointer anywhere. */
+.explorer-drag-label {
+    position: fixed;
+    z-index: 100;
+    display: none;
+    max-width: 20rem;
+    overflow: hidden;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--background);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+
+.explorer-drag-label.showing {
+    display: block;
+}
+
+.explorer.dragging-items,
+.explorer.dragging-items .explorer-row {
+    cursor: grabbing;
+}
+
+/* Rows being dragged fade, as a dragged tab does. */
+.explorer-row.dragged {
+    opacity: 0.5;
+}
+
+/* Where a drag would drop: a folder's row, a file's row (meaning its folder), or the whole tree for the top folder. */
+.explorer-row.drop-target,
+.explorer-tree.drop-target {
+    outline: 1px dashed var(--selection-accent-border);
+    outline-offset: -1px;
+}
+
+.explorer-row.naming {
+    cursor: default;
+}
+
+.explorer-row ::deep .explorer-name-box {
+    user-select: text;
+    flex: 1;
+    min-width: 0;
+    padding: 0 0.25rem;
+    border: 1px solid var(--selection-accent-border);
+    border-radius: 2px;
+    font: inherit;
+    outline: none;
+}
+
+.explorer-row ::deep .explorer-name-box.invalid {
+    border-color: var(--error-border);
+}
+
+.explorer-chevron {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--muted-text);
+    cursor: pointer;
+}
+
+.explorer-row ::deep .explorer-icon {
+    color: var(--muted-text);
+}
+
+.explorer-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.explorer-resize {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    bottom: 0;
+    width: 5px;
+    cursor: ew-resize;
+    z-index: 1;
+}

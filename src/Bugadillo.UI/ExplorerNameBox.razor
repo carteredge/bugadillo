@@ -1,0 +1,79 @@
+@inject IJSRuntime JS
+
+@* The explorer's inline box for naming a new file or folder, or renaming one. Enter or clicking elsewhere keeps a name
+   that can be used; Esc cancels, and so does clicking elsewhere when the name can't be used (it's outlined in red once
+   something is typed).
+   Keys typed here stay here, rather than moving through the tree. *@
+<input class="explorer-name-box @(IsMarked ? "invalid" : null)" type="text" aria-label="@Label" aria-invalid="@(IsMarked ? "true" : "false")"
+       value="@text" spellcheck="false" @ref="box"
+       @oninput="Changed" @onkeydown="KeyAsync" @onkeydown:stopPropagation @onblur="BlurAsync" @onclick:stopPropagation @ondblclick:stopPropagation />
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/explorer.js";
+
+    private ElementReference box;
+    private string text = "";
+    private bool isUsable = true;
+    private bool isDone;
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    [Parameter]
+    public string Initial { get; set; } = "";
+
+    // How much of the name starts selected: up to the extension when renaming a file.
+    [Parameter]
+    public int SelectedLength { get; set; }
+
+    [Parameter, EditorRequired]
+    public Func<string, bool> IsUsable { get; set; } = _ => true;
+
+    // The name kept, or null when canceled.
+    [Parameter]
+    public EventCallback<string?> OnDone { get; set; }
+
+    private bool IsMarked => !isUsable && text.Length > 0;
+
+    protected override void OnInitialized()
+    {
+        text = Initial;
+        isUsable = IsUsable(Initial);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await module.InvokeVoidAsync("focusNameBox", box, SelectedLength);
+        }
+    }
+
+    private void Changed(ChangeEventArgs args)
+    {
+        text = args.Value?.ToString() ?? "";
+        isUsable = IsUsable(text);
+    }
+
+    private Task KeyAsync(KeyboardEventArgs args) => args.Key switch
+    {
+        "Enter" when isUsable => FinishAsync(text),
+        "Escape" => FinishAsync(null),
+        _ => Task.CompletedTask,
+    };
+
+    private Task BlurAsync() => FinishAsync(isUsable ? text : null);
+
+    // Enter removes the box, which then loses focus too; only the first ending counts.
+    private async Task FinishAsync(string? name)
+    {
+        if (isDone)
+        {
+            return;
+        }
+
+        isDone = true;
+        await OnDone.InvokeAsync(name);
+    }
+}

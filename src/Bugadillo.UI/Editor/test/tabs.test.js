@@ -310,7 +310,7 @@ describe("registerGroupArea", () => {
         expect(dotnet.invokeMethodAsync).not.toHaveBeenCalled();
     });
 
-    it("drops nothing when the pointer is cancelled", () => {
+    it("drops nothing when the pointer is canceled", () => {
         setUp();
 
         pointer(tab("a"), "pointerdown", 10);
@@ -366,7 +366,7 @@ describe("registerGroupArea", () => {
         expect(dotnet.invokeMethodAsync).toHaveBeenCalledTimes(2);
     });
 
-    it("sends nothing for a divider released without moving, cancelled, or in an area with no size", () => {
+    it("sends nothing for a divider released without moving, canceled, or in an area with no size", () => {
         setUp();
         const line = area.querySelector(".group-divider");
 

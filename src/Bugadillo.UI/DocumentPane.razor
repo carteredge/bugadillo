@@ -125,7 +125,7 @@
     }
 
     // A tab that comes into view measures its editor again (it can't while hidden), and one that becomes the active
-    // tab takes focus.
+    // tab takes focus, unless it was shown from the explorer by a single click.
     protected override void OnParametersSet()
     {
         if (IsVisible && !wasVisible)
@@ -135,7 +135,8 @@
 
         if (IsActive && !wasActive)
         {
-            focusAfterRender = true;
+            focusAfterRender = !Tab.LeavesFocus;
+            Tab.LeavesFocus = false;
         }
 
         wasVisible = IsVisible;
@@ -314,8 +315,8 @@
 
         var snapshot = editor is null ? null : await editor.SnapshotAsync();
         return snapshot is null
-            ? EditorState.Unavailable with { IsPreview = IsPreview, Spellcheck = Note.Settings.Spellcheck }
-            : EditorState.From(snapshot, IsPreview) with { Spellcheck = SpellChecker.IsEnabled(Note, snapshot.Text) };
+            ? EditorState.Unavailable with { IsPreview = IsPreview, Spellcheck = Note.Settings.Spellcheck, IsPlainText = Note.IsPlainText }
+            : EditorState.From(snapshot, IsPreview) with { Spellcheck = SpellChecker.IsEnabled(Note, snapshot.Text), IsPlainText = Note.IsPlainText };
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

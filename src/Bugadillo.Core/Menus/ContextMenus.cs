@@ -54,6 +54,36 @@ public static class ContextMenus
 
     // A tab's menu, from concept.md, with Close Unpinned (design.md). Each item carries the tab's ID. Select All Tabs
     // waits for tab grouping. Which items apply to a tab is decided by IsTabItemEnabled.
+    // The project explorer's "..." menu.
+    public static MenuItem Explorer { get; } = MenuItem.Submenu("Explorer",
+        MenuItem.Toggle("Show &All Files", Commands.ToggleShowAllFiles));
+
+    // A file or folder in the explorer's tree (the engineer's list). A system file that opens a screen of its own (the
+    // project file opens Project Settings) can also be edited as plain text.
+    public static MenuItem ExplorerItem(bool opensScreen = false) => MenuItem.Submenu("Explorer Item",
+        opensScreen ? [MenuItem.Action("Edit &As Plain Text", Commands.ExplorerEditAsPlainText), MenuItem.Separator, .. ExplorerItemCommands] : ExplorerItemCommands);
+
+    private static readonly MenuItem[] ExplorerItemCommands =
+    [
+        MenuItem.Action("New &File...", Commands.ExplorerNewFile),
+        MenuItem.Action("New F&older...", Commands.ExplorerNewFolder),
+        MenuItem.Separator,
+        MenuItem.Action("Cu&t", Commands.ExplorerCut),
+        MenuItem.Action("&Copy", Commands.ExplorerCopy),
+        MenuItem.Action("&Paste", Commands.ExplorerPaste),
+        MenuItem.Separator,
+        MenuItem.Action("Re&name", Commands.ExplorerRename),
+        MenuItem.Action("&Delete", Commands.ExplorerDelete),
+        MenuItem.Action("Delete Per&manently", Commands.ExplorerDeletePermanently),
+    ];
+
+    // The tree's empty space.
+    public static MenuItem ExplorerSpace { get; } = MenuItem.Submenu("Explorer Space",
+        MenuItem.Action("New &File...", Commands.ExplorerNewFile),
+        MenuItem.Action("New F&older...", Commands.ExplorerNewFolder),
+        MenuItem.Separator,
+        MenuItem.Action("&Paste", Commands.ExplorerPaste));
+
     public static MenuItem Tab(string tabId, bool isPinned) => MenuItem.Submenu("Tab",
         MenuItem.Action("New &Tab", Commands.NewTab, argument: tabId),
         MenuItem.Separator,

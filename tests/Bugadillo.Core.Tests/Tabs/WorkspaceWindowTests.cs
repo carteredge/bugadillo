@@ -109,7 +109,7 @@ public sealed class WorkspaceWindowTests : IAsyncLifetime
         var a = await OpenTabAsync(harness, "a.md");
         Workspace.NewTab();
         var page = Workspace.ActiveTab!;
-        Workspace.ShowProjectSettings(a);
+        await Workspace.ShowProjectSettingsAsync(a);
         var settings = Workspace.ActiveTab!;
 
         Assert.False(Workspace.CanMoveToNewWindow(settings));

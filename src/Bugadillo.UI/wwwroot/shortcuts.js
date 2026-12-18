@@ -1,7 +1,8 @@
 // Application shortcuts work wherever focus is, so they're caught before the editor or any other element sees them.
 // For single characters other than letters, the character typed already reflects Shift, so Shift isn't compared.
 // A binding with a prefix is a chord: the prefix (such as Ctrl + K) is caught and waits for the next key, which runs
-// the binding it matches, or goes on as usual when none does.
+// the binding it matches, or goes on as usual when none does. An element can own keys while it has focus (owners:
+// [{ selector, bindings }], such as the explorer's tree owning Ctrl + N); those keys are left for it.
 
 const modifierKeys = new Set(["Control", "Shift", "Alt", "Meta"]);
 
@@ -19,8 +20,11 @@ function matches(binding, event) {
 const samePrefix = (first, second) =>
     first.key === second.key && first.control === second.control && first.shift === second.shift && first.alt === second.alt;
 
-export function registerApplicationShortcuts(dotnet, bindings) {
+export function registerApplicationShortcuts(dotnet, bindings, owners = []) {
     let pendingPrefix = null;
+
+    const isOwned = event => owners.some(owner =>
+        event.target?.closest?.(owner.selector) && owner.bindings.some(binding => matches(binding, event)));
 
     const run = (event, binding) => {
         event.preventDefault();
@@ -44,6 +48,10 @@ export function registerApplicationShortcuts(dotnet, bindings) {
     const listener = event => {
         if (pendingPrefix) {
             afterPrefix(event);
+            return;
+        }
+
+        if (isOwned(event)) {
             return;
         }
 

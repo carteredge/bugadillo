@@ -1,0 +1,24 @@
+<section class="start-page-section @(isExpanded ? null : "collapsed")" aria-label="@Title">
+    <h2 class="start-page-heading">
+        <button type="button" class="start-page-section-toggle" aria-expanded="@(isExpanded ? "true" : "false")" @onclick="Toggle">
+            <Icon Name="@(isExpanded ? "chevron-down" : "chevron-right")" Class="start-page-section-chevron" />
+            <span>@Title</span>
+        </button>
+        <span class="start-page-section-title">@Title</span>
+    </h2>
+    <div class="start-page-section-body">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    private bool isExpanded = true;
+
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private void Toggle() => isExpanded = !isExpanded;
+}

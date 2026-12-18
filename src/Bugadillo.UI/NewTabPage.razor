@@ -1,18 +1,34 @@
 @inject Workspace Workspace
 
-<StartPage Label="New tab">
-    <ul class="start-page-list">
+<StartPage Label="New tab" Wide>
+    <ul class="start-page-list new-tab-actions">
         <li><button type="button" class="start-page-link" @ref="firstLink" @onclick="() => Workspace.NewNote(Tab)">New Note</button></li>
         <li><button type="button" class="start-page-link" disabled>New View</button></li>
         <li><button type="button" class="start-page-link" @onclick="() => Workspace.OpenFileAsync(Tab)">Open File...</button></li>
+        <li><button type="button" class="start-page-link" @onclick="Workspace.OpenProjectAsync">Open Project/Folder...</button></li>
     </ul>
-    @if (Workspace.RecentFiles.Count > 0)
+    @if (Workspace.RecentFiles.Count > 0 || Workspace.RecentProjects.Count > 0)
     {
-        <h2 class="start-page-heading">Recent</h2>
-        <FileList Entries="RecentEntries" RemoveLabel="Remove"
-                  OnChoose="entry => Workspace.OpenRecentFileAsync((string)entry.Key, Tab)"
-                  OnRemove="entry => Workspace.RemoveRecentFileAsync((string)entry.Key)" />
-        <button type="button" class="start-page-link" @onclick="Workspace.ClearRecentFilesAsync">Clear Recent Files</button>
+        <div class="new-tab-recent">
+            @if (Workspace.RecentFiles.Count > 0)
+            {
+                <StartPageSection Title="Recent Files">
+                    <FileList Entries="RecentEntries" RemoveLabel="Remove"
+                              OnChoose="entry => Workspace.OpenRecentFileAsync((string)entry.Key, Tab)"
+                              OnRemove="entry => Workspace.RemoveRecentFileAsync((string)entry.Key)" />
+                    <button type="button" class="start-page-link" @onclick="Workspace.ClearRecentFilesAsync">Clear Recent Files</button>
+                </StartPageSection>
+            }
+            @if (Workspace.RecentProjects.Count > 0)
+            {
+                <StartPageSection Title="Recent Projects">
+                    <FileList Entries="RecentProjectEntries" RemoveLabel="Remove"
+                              OnChoose="entry => Workspace.OpenRecentProjectAsync((string)entry.Key)"
+                              OnRemove="entry => Workspace.RemoveRecentProjectAsync((string)entry.Key)" />
+                    <button type="button" class="start-page-link" @onclick="Workspace.ClearRecentProjectsAsync">Clear Recent Projects</button>
+                </StartPageSection>
+            }
+        </div>
     }
 </StartPage>
 
@@ -29,6 +45,10 @@
 
     private IReadOnlyList<FileListEntry> RecentEntries =>
         Workspace.RecentFiles.Select(path => new FileListEntry(path, Path.GetFileName(path), Path.GetDirectoryName(path), path)).ToList();
+
+    // A project is listed by its folder's name, then the folder it's in.
+    private IReadOnlyList<FileListEntry> RecentProjectEntries =>
+        Workspace.RecentProjects.Select(path => new FileListEntry(path, Path.GetFileName(path) is { Length: > 0 } name ? name : path, Path.GetDirectoryName(path), path)).ToList();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

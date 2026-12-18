@@ -9,7 +9,7 @@ public static class DroppedFileLinks
 
     public static string For(string notePath, string droppedPath)
     {
-        var target = Target(Path.GetDirectoryName(Path.GetFullPath(notePath))!, Path.GetFullPath(droppedPath));
+        var target = NoteLinks.LinkFrom(Path.GetDirectoryName(Path.GetFullPath(notePath))!, Path.GetFullPath(droppedPath));
         var name = Path.GetFileName(droppedPath);
         return NoteLinks.IsImage(droppedPath)
             ? $"![{EscapeText(Path.GetFileNameWithoutExtension(name))}]({target})"
@@ -54,20 +54,6 @@ public static class DroppedFileLinks
         .Replace(")", "%29", StringComparison.Ordinal)
         .Replace("<", "%3C", StringComparison.Ordinal)
         .Replace(">", "%3E", StringComparison.Ordinal);
-
-    private static string Target(string noteFolder, string droppedPath)
-    {
-        var relative = Path.GetRelativePath(noteFolder, droppedPath);
-        return Path.IsPathRooted(relative)
-            ? "file:///" + Encode(relative.Replace('\\', '/'))
-            : Encode(relative.Replace('\\', '/'));
-    }
-
-    private static string Encode(string path) => path
-        .Replace("%", "%25", StringComparison.Ordinal)
-        .Replace(" ", "%20", StringComparison.Ordinal)
-        .Replace("(", "%28", StringComparison.Ordinal)
-        .Replace(")", "%29", StringComparison.Ordinal);
 
     private static string EscapeText(string text) => text
         .Replace("\\", "\\\\", StringComparison.Ordinal)

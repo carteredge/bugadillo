@@ -49,6 +49,25 @@ public static class Commands
     public const string SaveAll = "saveAll";
     public const string ToggleAutoSave = "toggleAutoSave";
     public const string ProjectSettings = "projectSettings";
+    public const string OpenProject = "openProject";
+    public const string OpenRecentProject = "openRecentProject";
+    public const string ClearRecentProjects = "clearRecentProjects";
+    public const string CloseProject = "closeProject";
+    public const string ToggleExplorer = "toggleExplorer";
+    public const string FocusExplorer = "focusExplorer";
+    public const string ToggleShowAllFiles = "toggleShowAllFiles";
+    public const string ExplorerNewFile = "explorerNewFile";
+    public const string ExplorerNewFolder = "explorerNewFolder";
+    public const string ExplorerCut = "explorerCut";
+    public const string ExplorerCopy = "explorerCopy";
+    public const string ExplorerPaste = "explorerPaste";
+    public const string ExplorerRename = "explorerRename";
+    public const string ExplorerDelete = "explorerDelete";
+    public const string ExplorerDeletePermanently = "explorerDeletePermanently";
+    public const string ExplorerUndo = "explorerUndo";
+    public const string ExplorerRedo = "explorerRedo";
+    public const string ExplorerSelectAll = "explorerSelectAll";
+    public const string ExplorerEditAsPlainText = "explorerEditAsPlainText";
     public const string NewTab = "newTab";
     public const string NewWindow = "newWindow";
     public const string MoveToNewWindow = "moveToNewWindow";
@@ -121,6 +140,8 @@ public static class Shortcuts
         new(Commands.SaveAll, ShortcutScope.Application, [KeyChord.CtrlShift("s")]),
         new(Commands.NewTab, ShortcutScope.Application, [KeyChord.Ctrl("t"), KeyChord.Ctrl("n")]),
         new(Commands.NewWindow, ShortcutScope.Application, [KeyChord.CtrlShift("n")]),
+        new(Commands.ToggleExplorer, ShortcutScope.Application, [KeyChord.CtrlShift("b")]),
+        new(Commands.FocusExplorer, ShortcutScope.Application, [KeyChord.CtrlShift("e")]),
         new(Commands.CloseTab, ShortcutScope.Application, [KeyChord.Ctrl("w"), KeyChord.Ctrl("F4")]),
         new(Commands.ReopenClosedTab, ShortcutScope.Application, [KeyChord.CtrlShift("t")]),
         new(Commands.NextTab, ShortcutScope.Application, [KeyChord.Ctrl("PageDown")]),
@@ -134,6 +155,16 @@ public static class Shortcuts
         GroupNeighbor(Commands.FocusGroupRight, "ArrowRight"),
         GroupNeighbor(Commands.FocusGroupAbove, "ArrowUp"),
         GroupNeighbor(Commands.FocusGroupBelow, "ArrowDown"),
+        new(Commands.ExplorerNewFile, ShortcutScope.Explorer, [KeyChord.Ctrl("n")]),
+        new(Commands.ExplorerCut, ShortcutScope.Explorer, [KeyChord.Ctrl("x")]),
+        new(Commands.ExplorerCopy, ShortcutScope.Explorer, [KeyChord.Ctrl("c")]),
+        new(Commands.ExplorerPaste, ShortcutScope.Explorer, [KeyChord.Ctrl("v")]),
+        new(Commands.ExplorerRename, ShortcutScope.Explorer, [new KeyChord("F2")]),
+        new(Commands.ExplorerDelete, ShortcutScope.Explorer, [new KeyChord("Delete")]),
+        new(Commands.ExplorerDeletePermanently, ShortcutScope.Explorer, [new KeyChord("Delete", Shift: true)]),
+        new(Commands.ExplorerUndo, ShortcutScope.Explorer, [KeyChord.Ctrl("z")]),
+        new(Commands.ExplorerRedo, ShortcutScope.Explorer, [KeyChord.Ctrl("y"), KeyChord.CtrlShift("z")]),
+        new(Commands.ExplorerSelectAll, ShortcutScope.Explorer, [KeyChord.Ctrl("a")]),
     ];
 
     // Ctrl + K, then the arrow, with or without Ctrl still held.
@@ -142,13 +173,23 @@ public static class Shortcuts
 
     public static string? LabelFor(string command) => All.FirstOrDefault(shortcut => shortcut.Command == command)?.Label;
 
-    public static IReadOnlyList<ShortcutBinding> EditorBindings() =>
-        All.Where(shortcut => shortcut.Scope == ShortcutScope.Editor)
+    // A file edited as plain text has no Markdown comments to toggle.
+    public static IReadOnlyList<ShortcutBinding> EditorBindings(bool plainText = false) =>
+        All.Where(shortcut => shortcut.Scope == ShortcutScope.Editor && !(plainText && shortcut.Command == Commands.ToggleComment))
             .Select(shortcut => new ShortcutBinding(shortcut.Command, shortcut.Chords.Select(chord => chord.CodeMirrorName).ToList(), shortcut.Label))
             .ToList();
 
-    public static IReadOnlyList<ApplicationKeyBinding> ApplicationBindings() =>
-        All.Where(shortcut => shortcut.Scope == ShortcutScope.Application)
+    public static IReadOnlyList<ApplicationKeyBinding> ApplicationBindings() => KeyBindings(ShortcutScope.Application);
+
+    public static IReadOnlyList<ApplicationKeyBinding> ExplorerBindings() => KeyBindings(ShortcutScope.Explorer);
+
+    // The explorer command a key runs in the tree, or null.
+    public static string? ExplorerCommandFor(string key, bool control, bool shift, bool alt) =>
+        ExplorerBindings().FirstOrDefault(binding =>
+            string.Equals(binding.Key, key, StringComparison.OrdinalIgnoreCase) && binding.Control == control && binding.Shift == shift && binding.Alt == alt)?.Command;
+
+    private static IReadOnlyList<ApplicationKeyBinding> KeyBindings(ShortcutScope scope) =>
+        All.Where(shortcut => shortcut.Scope == scope)
             .SelectMany(shortcut => shortcut.Chords.Select(chord =>
                 new ApplicationKeyBinding(shortcut.Command, chord.Key, chord.Control, chord.Shift, chord.Alt, PrefixOf(shortcut))))
             .ToList();

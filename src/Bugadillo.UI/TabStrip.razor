@@ -9,8 +9,12 @@
         <div @key="tab.Id" id="tab-@tab.Id" class="@TabClass(tab, isActive)" role="tab" data-tab-id="@tab.Id"
              aria-selected="@(isActive ? "true" : "false")" aria-controls="panel-@tab.Id"
              title="@(tab.Document?.NotePath ?? tab.Title)"
-             @onclick="() => Workspace.Activate(tab)" @oncontextmenu="args => OpenMenu(tab, args)" @oncontextmenu:preventDefault>
+             @onclick="() => Workspace.Activate(tab)" @ondblclick="() => Workspace.Keep(tab)" @oncontextmenu="args => OpenMenu(tab, args)" @oncontextmenu:preventDefault>
             <span class="tab-title">@tab.Title</span>
+            @if (Workspace.TitleDetail(tab) is { } detail)
+            {
+                <span class="tab-detail">@detail</span>
+            }
             @if (tab.IsPinned)
             {
                 <button type="button" class="tab-button tab-pin" tabindex="-1" aria-label="Unpin" title="Unpin"
@@ -58,7 +62,7 @@
     private void OnWorkspaceChanged() => InvokeAsync(StateHasChanged);
 
     private static string TabClass(Tab tab, bool isActive) => string.Join(' ',
-        new[] { "tab", isActive ? "active" : null, tab.IsPinned ? "pinned" : null, tab.IsDirty ? "unsaved" : null }.OfType<string>());
+        new[] { "tab", isActive ? "active" : null, tab.IsPinned ? "pinned" : null, tab.IsDirty ? "unsaved" : null, tab.IsMissing ? "missing" : null, tab.IsSoft ? "soft" : null }.OfType<string>());
 
     private void OpenMenu(Tab tab, MouseEventArgs args)
     {

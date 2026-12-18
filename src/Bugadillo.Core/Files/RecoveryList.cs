@@ -31,6 +31,15 @@ public sealed class RecoveryList(RecoveryStore store)
         copies.Remove(copy);
     }
 
+    // Copies kept only to bring back a crossed-out tab hold no unsaved work, so once no tab has claimed them they go.
+    public void DiscardUnedited()
+    {
+        foreach (var copy in copies.Where(copy => copy.IsUnedited).ToList())
+        {
+            Discard(copy);
+        }
+    }
+
     // The copies stay on disk, to be listed again at the next start.
     public void Keep() => copies.Clear();
 }

@@ -34,6 +34,30 @@ public static class ChangeSetJson
         return result.ToString();
     }
 
+    // Makes edits, in order and not overlapping, to a text of the given length.
+    public static JsonElement Edit(int length, IReadOnlyList<Markdown.TextEdit> edits)
+    {
+        var items = new List<object>();
+        var position = 0;
+        foreach (var edit in edits)
+        {
+            if (edit.From > position)
+            {
+                items.Add(edit.From - position);
+            }
+
+            items.Add(new object[] { edit.To - edit.From }.Concat(edit.Insert.Split('\n')).ToArray());
+            position = edit.To;
+        }
+
+        if (length > position)
+        {
+            items.Add(length - position);
+        }
+
+        return JsonSerializer.SerializeToElement(items);
+    }
+
     // Replaces the whole of a text of the given length.
     public static JsonElement ReplaceAll(int length, string text) =>
         JsonSerializer.SerializeToElement(new object[] { new object[] { length }.Concat(text.Split('\n')).ToArray() });

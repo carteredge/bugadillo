@@ -1,3 +1,4 @@
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Tabs;
 using Bugadillo.Tests.Fakes;
@@ -309,15 +310,15 @@ public sealed class WorkspaceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ProjectSettings_OpensOncePerProject_AndClosesWithItsLastNoteTab()
+    public async Task ProjectSettings_OpensOncePerProject_WithItsOwnDocument_AndStaysWhenItsNotesClose()
     {
         var a = await OpenTabAsync("a.md");
         var b = await OpenTabAsync("b.md");
 
-        Workspace.ShowProjectSettings(a);
+        await Workspace.ShowProjectSettingsAsync(a);
         var settings = Workspace.ActiveTab!;
         Assert.Equal(TabKind.ProjectSettings, settings.Kind);
-        Workspace.ShowProjectSettings(b);
+        await Workspace.ShowProjectSettingsAsync(b);
         Assert.Equal(settings, Workspace.ActiveTab);
         Assert.Equal(["a", Tab.ProjectSettingsTitle, "b"], Titles);
 
@@ -325,11 +326,18 @@ public sealed class WorkspaceTests : IAsyncLifetime
         await Workspace.ReopenClosedTabAsync();
         Assert.Equal(TabKind.ProjectSettings, Workspace.ActiveTab!.Kind);
 
-        await Workspace.CloseAsync(Workspace.ActiveGroup.Tabs.First(tab => tab.IsNote && tab.Document == Workspace.ActiveTab.Document));
-        Assert.DoesNotContain(Workspace.ActiveGroup.Tabs, tab => tab.Kind == TabKind.ProjectSettings);
-        Workspace.ShowProjectSettings(Workspace.ActiveGroup.Tabs[0]);
-        Workspace.ShowProjectSettings(settings);
-        Assert.Equal(TabKind.ProjectSettings, Workspace.ActiveTab!.Kind);
+        var reopened = Workspace.ActiveTab;
+        Assert.True(reopened.Document!.IsProjectSettings);
+        Assert.Equal(ProjectFile.In(harness.Notes.Path), reopened.Document.NotePath);
+
+        await Workspace.CloseAsync(a);
+        await Workspace.CloseAsync(b);
+        Assert.Equal([Tab.ProjectSettingsTitle], Titles);
+        await Workspace.ShowProjectSettingsAsync(harness.Notes.Path);
+        Assert.Same(reopened, Workspace.ActiveTab);
+        await Workspace.ShowProjectSettingsAsync(Workspace.ActiveTab);
+        await Workspace.CloseAsync(reopened);
+        Assert.Equal(0, harness.OpenNotes.HolderCount(reopened.Document));
     }
 
     [Fact]

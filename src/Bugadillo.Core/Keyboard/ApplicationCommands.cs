@@ -22,6 +22,12 @@ public sealed class ApplicationCommands(DocumentZoom zoom, WindowLayout layout, 
             case Commands.ToggleStatusBar:
                 layout.ToggleStatusBar();
                 return true;
+            case Commands.ToggleExplorer:
+                layout.ToggleExplorer();
+                return true;
+            case Commands.ToggleShowAllFiles:
+                layout.ToggleShowAllFiles();
+                return true;
             case Commands.Exit:
                 lifetime.Exit();
                 return true;

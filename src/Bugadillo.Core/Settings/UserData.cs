@@ -11,8 +11,13 @@ public sealed class UserData
     public const string RecentFilesKey = "recentFiles";
     public const string RecentProjectsKey = "recentProjects";
     public const string StatusBarKey = "window.statusBar";
+    public const string ExplorerKey = "window.explorer";
+    public const string ExplorerWidthKey = "window.explorerWidth";
+    public const string ShowAllFilesKey = "explorer.showAllFiles";
     public const string LineEndingAnswerKey = "doNotAsk.lineEndings";
     public const string MixedLineEndingAnswerKey = "doNotAsk.mixedLineEndings";
+    public const string RecycleWithoutAskingKey = "doNotAsk.moveToRecycleBin";
+    public const string DeleteWithoutAskingKey = "doNotAsk.deletePermanently";
 
     private UserData(string folder, YamlSettingsFile settings, YamlSettingsFile state)
     {

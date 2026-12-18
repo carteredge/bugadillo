@@ -6,7 +6,7 @@
     @if (navigator is { IsMenuOpen: true })
     {
         <MenuList Items="menu.Items" Depth="1" PathPrefix="0" Navigator="navigator" IsEnabled="isEnabled"
-                  CheckedState="NoCheckedState" ShowAccessKeys="navigator.ShowAccessKeys"
+                  CheckedState="isChecked" ShowAccessKeys="navigator.ShowAccessKeys"
                   OnHover="HoverItem" OnChoose="ChooseAsync" />
     }
 </div>
@@ -17,6 +17,7 @@
     private MenuItem menu = MenuItem.Submenu("");
     private MenuNavigator? navigator;
     private Func<MenuItem, bool> isEnabled = _ => false;
+    private Func<MenuItem, bool?> isChecked = NoCheckedState;
     private double x;
     private double y;
     private ElementReference root;
@@ -31,11 +32,12 @@
     public bool IsOpen => navigator?.IsMenuOpen == true;
 
     // Opens the menu's items at a point in the window. Opened from the keyboard, the first item is highlighted
-    // and access keys are underlined, as in Windows.
-    public void Open(MenuItem contextMenu, double left, double top, bool fromKeyboard, Func<MenuItem, bool> enabled)
+    // and access keys are underlined, as in Windows. Toggles show a check mark when `isOn` says so.
+    public void Open(MenuItem contextMenu, double left, double top, bool fromKeyboard, Func<MenuItem, bool> enabled, Func<MenuItem, bool?>? isOn = null)
     {
         menu = contextMenu;
         isEnabled = enabled;
+        isChecked = isOn ?? NoCheckedState;
         x = left;
         y = top;
         navigator = new MenuNavigator([contextMenu], enabled, isContextMenu: true);

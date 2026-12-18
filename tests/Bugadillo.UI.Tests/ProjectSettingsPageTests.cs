@@ -1,4 +1,5 @@
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Bugadillo.Tests.Fakes;
 using Microsoft.AspNetCore.Components.Web;
@@ -19,7 +20,7 @@ public sealed class ProjectSettingsPageTests : UiTestContext
             .Add(page => page.OnClose, () => closes++));
     }
 
-    private string ProjectPath => UserFolder.File(NoteDocument.ProjectFileName);
+    private string ProjectPath => UserFolder.File(ProjectFile.FileName);
 
     [Fact]
     public async Task ShowsEachSettingBySection()
@@ -132,16 +133,20 @@ public sealed class ProjectSettingsPageTests : UiTestContext
         await page.InvokeAsync(() => page.Find("#setting-saving-autoSave").Change(true));
         await page.InvokeAsync(() => page.Find("#setting-saving-delayMilliseconds").Change("2000"));
 
+        // The changes write the project file in the background, so each step waits for the last.
+        page.WaitForAssertion(() => Assert.Contains("2000", File.ReadAllText(ProjectPath)));
         await page.InvokeAsync(() => page.Find(".settings-restore").Click());
-        Assert.Equal("Restore All Defaults", Dialogs.Current!.Title);
+        page.WaitForAssertion(() => Assert.Equal("Restore All Defaults", Dialogs.Current?.Title));
         await page.InvokeAsync(() => Dialogs.Complete("cancel"));
         Assert.Contains("autoSave", await File.ReadAllTextAsync(ProjectPath));
 
         await page.InvokeAsync(() => page.Find(".settings-restore").Click());
+        page.WaitForAssertion(() => Assert.NotNull(Dialogs.Current));
         await page.InvokeAsync(() => Dialogs.Complete("restore"));
 
         page.WaitForAssertion(() => Assert.True(page.Find(".settings-restore").HasAttribute("disabled")));
-        var text = await File.ReadAllTextAsync(ProjectPath);
+        var text = string.Empty;
+        page.WaitForAssertion(() => text = File.ReadAllText(ProjectPath));
         Assert.DoesNotContain("autoSave", text);
         Assert.DoesNotContain("delayMilliseconds", text);
         Assert.Equal("", page.Find("#setting-saving-delayMilliseconds").GetAttribute("value"));

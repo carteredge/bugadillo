@@ -2,6 +2,143 @@
 
 A log of each completed task: what was done, what went well, what didn't, and what to change going forward. Newest entries go at the top.
 
+## Link hint text (link suggestions and broken links)
+
+**Done:**
+- **The engineer chose** (plan.md lists every answer): `[` starts the list, `#` after a note's name lists its headings, broken links get a yellow wavy underline in this task, notes only, the note's own folder outside a project, title plus muted path, and fuzzy matching. `@codemirror/autocomplete` became a direct dependency at the version already installed, approved by the engineer; `npm install --offline` downloaded nothing.
+- **C#:**
+  - `LinkSuggestions` lists notes and headings.
+  - `BrokenLinks` finds links to missing files or headings, resolving them with `NoteLinks`, as following them does.
+  - `NoteTexts` reads an open note's current text before the file's.
+  - `NoteFiles` is the note scan, moved out of `ExplorerOperations` so both use it.
+  - `HeadingAnchors.All` lists headings with their text; `HeadingText`, taken out of `NoteTitle`, gives that text.
+- **JavaScript:**
+  - `linkSuggest.js` works out what's being typed (`linkContext`) and asks C#. CodeMirror filters and draws the list.
+  - `spellcheck.js`'s checking and underlining moved to `checkedRanges.js`, which `brokenLinks.js` shares; broken links are also checked again when the editor gets focus.
+- **Tests:** 1,192 Core and 211 component tests, passing three runs in a row, and 325 JavaScript tests, at 100% lines.
+- **Checked in the app** with a scratch project (data backed up and restored by hash):
+  - Only the missing file and the missing heading were underlined. The working links, the same-note heading, the web link, and the link in code weren't.
+  - `[` listed "Meeting Notes" with `Work\meeting.md` muted, and `[mtg` still found it. Tab wrote `[Meeting Notes](Work/meeting.md)`.
+  - `[meeting#` listed its headings, and Enter wrote `[Action Items](Work/meeting.md#action-items)`. `[#` listed the note's own heading.
+  - Esc closed the list, and `](Work/meeting.md#` listed that note's headings.
+
+**Went wrong:**
+- The first in-app check listed headings alphabetically, CodeMirror's order for equal scores; they're now boosted to keep note order.
+- A test expected an unclosed backtick to count as code, which it isn't in Markdown; the test was wrong.
+- The JavaScript tests for accepting a suggestion failed at first because CodeMirror ignores accepting for 75 ms after the list opens. The tests now wait, and design.md notes it.
+
+## Project explorer, stage 2 (file operations and soft-opened tabs)
+
+**Done:**
+- **The engineer chose** (plan.md lists every answer):
+  - The right-click menus, header buttons, and inline name box.
+  - Soft-opened tabs that come back soft.
+  - Crossed-out tabs for missing files, unsaved only if edited, and back after a restart.
+  - Tabs following renames.
+  - Name clashes asked each time.
+  - Links updated both ways.
+  - Undo per project for the session.
+  - The dialogs' wording.
+- **Built:**
+  - Core:
+    - `NoteDocument.IsMissing` and `MoveToAsync`; "unedited" recovery copies; `FileWatcher` reporting renames.
+    - Soft tabs in `Workspace`.
+    - Multi-select in `ExplorerTree`.
+    - `ExplorerOperations`, `ExplorerNames`, `ProjectHistory`, `ExplorerDialogs`, `LinkRewriter`, and `SharedText.Edit`.
+    - The `Explorer` shortcut scope.
+  - App: `WindowsRecycleBin` (restoring from the bin's `$I` records) and `WindowsFileClipboard`.
+  - UI: `ExplorerNameBox`; the panel's menus, buttons, keys, and selection; pointer dragging and Windows Explorer drops in `explorer.js`; key ownership in `shortcuts.js`.
+- **Tests:** 1,154 Core, 205 component (three passing runs in a row), and 313 JavaScript, all passing. JavaScript is at 100% line coverage; the new .NET files are at 93–100%.
+- **Checked in the app** with a scratch project, after setting the engineer's session aside and backing up the user data folder (restored afterwards and verified by hash):
+  - A single click soft-opened a note in italics and the next click reused its tab.
+  - F2 renamed a note, updating an open note's link as an unsaved edit and a closed note's on disk.
+  - Delete crossed out the open tab, and Ctrl + Z brought the file back from the real Recycle Bin.
+  - Copy put the file on the Windows clipboard as Windows Explorer reads it, and a file cut the way Windows Explorer does pasted in, moving it and clearing the clipboard.
+  - New File refused a taken name and made `fresh.md`, opening it.
+  - A file dropped from outside was copied in.
+  - Dragging moved a note into a folder and back to the top, updating links.
+  - The right-click menu showed with its shortcuts, and Ctrl + N in the tree opened the name box rather than a new tab.
+
+**Went wrong:**
+- I built row dragging with native drag and drop, although design.md and the retro already said native drag doesn't complete inside the WebView2 host. It cost several rounds of in-app checks and a temporary diagnostic before I found the note; the drag now uses pointer events like the tabs. **Lesson:** check design.md for known platform limits before choosing an approach.
+- A single click moved focus to the editor, so F2 and typing went into the note (my test typing had to be undone). Now the click leaves focus in the tree.
+- Undoing a copy that replaced a file restored the copy instead of the original, because both were recycled from the same path and restore picked the newest. Each step now keeps the bin's key for each item it recycled, and restore keys are taken before recycling.
+- Renaming only the case of a name didn't move the open note, since paths were compared without case.
+- A component test hung: it awaited a key press whose handler waited on a dialog the test answered only afterwards. Test runs now use a hang timeout.
+- I compared records holding lists again (the clipboard test), which compares references.
+- The new-item box was missing the chevron spacer, and dragging selected page text; both were seen only in the app.
+
+**From the engineer's second review:**
+- No "File Not Found" message for deletes in the explorer: the explorer marks the notes it removes as gone at once, quietly, so the watcher has nothing left to report.
+- A label beside the pointer while dragging, deselecting with Esc and empty-space clicks, a cursor with Space, Ctrl + Space, and Ctrl + Up and Down, empty-space clicks targeting the top folder, numbered names instead of " - Copy", tab title details, system files opening their screens or plain text, and the editor's plain mode.
+- Project Settings needed a document of its own to open from the project's file, so its tab now holds one standing for the project's file, instead of borrowing (and closing with) the note it was opened from. Six tests that expected the old ties were updated.
+- The engineer asked for American English everywhere; a sweep fixed "cancelled", "cancelling", "greyed", "colour", and "colouring" across code, tests, and docs (the spellcheck test's "colour" is deliberate).
+- **Edit As Plain Text** on the project file's menu (the engineer's addition). Opening the file as text mustn't find Project Settings' own document, which has the same path, so `OpenNotes.Find` skips those; saving the file as text refreshes the project's notes, awaited by the save.
+- **Tab strip scrolling** (the engineer's addition): the strip's always-on scroll bar took its height from the tabs, whose height was 100% of the strip. Tabs now have a fixed height, and the bar shows only on hover (`scrollbar-width: none`, then `thin`), covering the tabs' bottom edge. CSS only, so no tests; checked in the app with 23 tabs, with and without hover.
+- **Tests:** 1,176 Core, 210 component, and 314 JavaScript, the .NET suites passing three runs in a row.
+- **Checked in the app** (after the engineer stopped their session; data backed up and restored by hash): single clicks only selected system files; double-clicking `project.bdproj` opened Project Settings; Edit As Plain Text opened it beside them; `notes.txt` showed no Markdown coloring with the Markdown toolbar buttons disabled; two "Plan" tabs showed `…\review-project` and `…\Work`; Esc left only the cursor outline; dragging showed the name beside the pointer; deleting an open note crossed it out with no message (undone from the real Recycle Bin); and pasting into empty space made `plan (2).md` in the top folder.
+- **Went wrong:** a pre-existing race in a spellcheck component test (reading `dictionary.txt` before its save finished) failed once; it now waits. The first refresh after saving the project file ran unawaited and raced its test, so the save now awaits it. The app check waited until the engineer stopped their debugging session, since a test instance shares their user data folder.
+
+**From the engineer's first review:**
+- The link question first ran the project-wide search, and asked only when something would change. The engineer asked for the question first, every time, so a user on a slower machine decides when the search runs; the README explains this, and the wording is unchanged. Two component tests that renamed or moved items then hung on the new question, which they now answer; the hang timeout caught it.
+
+## Project explorer, stage 1
+
+**Done:**
+- **The engineer chose:**
+  - Two reviewed stages, with soft-opened tabs and file operations second.
+  - One folder per window, replacing the one open; a folder open elsewhere brings that window forward.
+  - Tabs close when a folder opens or closes.
+  - A project's tabs and expanded folders come back when it's reopened.
+  - Notes outside every open folder use program settings only.
+  - Every file is listed, with extensions, folders first, in natural order; dot names are hidden like YAML files.
+  - Clicking a folder only selects it, with a chevron to expand it.
+  - The panel is toggled with Ctrl + Shift + B (Ctrl + B is kept for Bold) and resized by its edge.
+  - The search filters by text in the name; fuzzy matching is future work.
+  - Programs ask "Run a Program?" first.
+- **Built:**
+  - `Bugadillo.Core/Projects` (`ExplorerTree`, `ExplorerVisibility`, `OpenProjects`, `ProjectPaths`, `ProjectFile`), `FolderWatcher`, `WorkspaceProject.cs`, and per-project state (`ProjectStateFile`, written by `SessionRecorder`).
+  - Notes find their project through `OpenProjects`; saving a note in an open folder creates `project.bdproj`.
+  - The `ExplorerPanel` component and `explorer.js`.
+  - The folder picker (`IFileOpenDialog`).
+  - Check marks in context menus.
+- **Tests:** 1,067 Core, 191 component, and 305 JavaScript, all passing. The new Core files and the new and changed components are at 100% line coverage; JavaScript is 100% line, 99.4% branch.
+- **Checked in the app** with a scratch project, after setting the engineer's session aside and backing up the user data folder (restored afterwards and verified by hash):
+  - Opening a folder; the title from `project.bdproj`; what's hidden; natural order.
+  - The chevron; clicking a file; the keys; the search; a file added outside the app appearing.
+  - `run.bat` asking first; Show All Files.
+  - Hiding the panel and dragging its width, which was saved.
+  - Closing the folder, then reopening it from Open Recent Project with its tab and expanded folders back.
+  - Opening the same folder from a second window, which brought the first forward.
+  - Exit and relaunch reopening both windows, the first with its folder.
+
+**Went wrong:**
+- WinRT's folder picker threw a generic COM error after a folder was chosen, and the error took down the window's UI. The dialog is now the shell's `IFileOpenDialog`, and a failure counts as canceling.
+- I compared arrays inside tuples in xUnit assertions again, which compares references; it cost a test round.
+- A Python script failed on `\N` in a Windows path inside a normal string literal; nothing was written, but it needed a rerun.
+- `Set-Content -Encoding utf8` in PowerShell 5.1 added a byte-order mark to a test file, unlike the rest.
+
+**From the engineer's review:**
+- "Project", not "folder", in the UI, docs, comments, and code names (Open Project/Folder, Close Project, Project Not Found, `ProjectRoot`, `CloseProjectAsync`). I had written "one folder per window", which would clash with folder views.
+- JSON kept for the project state and the session, with the reason recorded.
+- Recent projects moved to the new-tab page under the recent files, with Open Project/Folder beside Open File. The app check showed the Recent Projects heading pressed against Clear Recent Files, so a heading after a lone link now gets the space a list leaves.
+- Save As now offers only Markdown and Text (All Files is gone from it), starting on Text for a `.txt` note; checked in the app, where choosing Text renamed the file to `.txt` and saved the text unchanged. HTML is future work.
+
+**From the engineer's second review:**
+- The new-tab page lays itself out by its own width (a container query at 720 pixels, chosen by the engineer): actions with more space around them and the two recent lists side by side, or stacked lists that collapse with a chevron (`StartPageSection`), expanded each time. The heading-spacing rule from the first review gave way to spacing between sections.
+- Explorer icons by kind (`ExplorerItemKinds`): a gear for project data, a picture for images, lined pages for notes, plain pages for the rest, filled folders, and an outline `.bdproj` folder. Lucide's `image` and `settings` icons were added from the same release; the filled folder is Lucide's folder with a fill.
+- **Tests:** 1,092 Core and 195 component, passing on three runs in a row; the new files are at 100% line coverage. JavaScript is unchanged.
+- **Checked in the app** (user data backed up, the session set aside, and everything restored and verified by hash): the wide layout at full width; chevrons at 900 pixels, collapsing only their own list; every icon kind in a scratch project with Show All Files on.
+- **Went wrong:** I read "a larger column" as larger text for the actions; the engineer meant the full-width column, with better spacing, and the text is back to its usual size. A padding rule for the actions tied on specificity with the start page's own rule, which comes later in the stylesheet bundle, so it would have lost; caught by reading the generated CSS, not in the app. The start page centered its content vertically, so collapsing a list moved the chevron out from under the pointer; at the engineer's choice, the new-tab page now sits at the top when narrow.
+- Two component tests were flaky: Project Settings' Restore All Defaults read the project file and the dialog before the change handlers finished (an older race that the project refresh made likelier), and my new recent-projects test clicked elements found before a re-render. Both now wait, or click inside `InvokeAsync`; six runs in a row passed.
+
+**To change:**
+- Use one word for one idea from the start, and keep it apart from words later features will need (here, "folder").
+- In bUnit, find and click in one `InvokeAsync` when the click can cause a re-render, and wait for anything an async handler writes.
+- Never compare collections inside tuples in assertions; assert them separately.
+- Use raw strings in scripts that contain Windows paths, and edit files with the Python helper rather than PowerShell's `Set-Content`.
+- Prefer Win32 dialogs over WinRT pickers in this unpackaged app.
+
 ## Session restore
 
 **Done:**
@@ -54,7 +191,7 @@ A log of each completed task: what was done, what went well, what didn't, and wh
   - `RecoveryList` (the copies found at start, in `OpenNotes`), `RecoveryStore.AllAsync`, and unique recovery IDs per opening, so copies of one file can't overwrite each other.
   - The recovery tab (`TabKind.Recovery`, `RecoveryPage`), and the two save alerts in `NoteDocument`.
   - The new-tab page's layout and recent-file list moved into `StartPage` and `FileList`, which the recovery tab shares.
-- **Tests:** 948 Core and 173 component, all passing. Checked in the app with scratch notes: three unsaved tabs (one a saved file) killed and relaunched were all listed; the save alert showed for a file opened while its copy was listed, and cancelling left the file unchanged; restoring that copy while the file was open gave a separate tab; closing the tab asked, and Keep for Next Time listed the copies again after a restart; Restore All opened all four in order and closed the tab.
+- **Tests:** 948 Core and 173 component, all passing. Checked in the app with scratch notes: three unsaved tabs (one a saved file) killed and relaunched were all listed; the save alert showed for a file opened while its copy was listed, and canceling left the file unchanged; restoring that copy while the file was open gave a separate tab; closing the tab asked, and Keep for Next Time listed the copies again after a restart; Restore All opened all four in order and closed the tab.
 
 **Went wrong:**
 - My first version settled the recovery list whenever any tab closed, so closing an ordinary tab would have emptied it. A test caught it before the app check.
@@ -156,7 +293,7 @@ Accepted by the engineer, who checked off task 12 after stage 1. Stages 2 (split
 
 **Engineer's review of stage 1:**
 - **The ✕ sat low and was clipped.** The rule placing the ● and the icon in one grid cell was scoped CSS (`.tab-button > *`), so it never matched the icon's span, which carries the `Icon` component's scope. The icon fell into a second row. It now uses `::deep`, and the ● is drawn as a circle so the font can't shift it.
-- **Dragging needed feedback.** A copy of the tab now follows the pointer, the tab fades, and a line marks where it will land, following the pinned rule. A cancelled pointer drops nothing.
+- **Dragging needed feedback.** A copy of the tab now follows the pointer, the tab fades, and a line marks where it will land, following the pinned rule. A canceled pointer drops nothing.
 - **The new-tab page** is now centered and scrolls when the window is too small. Long folders are cut at the start, so the end shows (right-to-left with a `bdi` keeping the path's order). File names no longer wrap.
 - Checked in the app: the ✕ and ● are level with the title, a drag shows the copy and line and lands there, and a small window scrolls the page.
 - Tests: 278 JavaScript (100% of lines) and 154 component, all passing.

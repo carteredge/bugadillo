@@ -4,13 +4,15 @@ using Bugadillo.Core.Tabs;
 
 namespace Bugadillo.Tests.Fakes;
 
-// Stand-ins for the host's file dialogs, window, file watcher, and drops. Shared with the UI tests, which link
-// this file.
+// Stand-ins for the host's file dialogs, window, file and folder watchers, and drops. Shared with the UI tests,
+// which link this file.
 public sealed class FakeSystemFileDialogs : ISystemFileDialogs
 {
     public Queue<string?> OpenAnswers { get; } = new();
 
     public Queue<string?> SaveAnswers { get; } = new();
+
+    public Queue<string?> FolderAnswers { get; } = new();
 
     public List<(string SuggestedName, string? StartFolder)> SaveRequests { get; } = [];
 
@@ -21,6 +23,8 @@ public sealed class FakeSystemFileDialogs : ISystemFileDialogs
         SaveRequests.Add((suggestedName, startFolder));
         return Task.FromResult(SaveAnswers.Count > 0 ? SaveAnswers.Dequeue() : null);
     }
+
+    public Task<string?> PickFolderToOpenAsync() => Task.FromResult(FolderAnswers.Count > 0 ? FolderAnswers.Dequeue() : null);
 }
 
 public sealed class FakeWindowHost : IWindowHost
@@ -39,7 +43,11 @@ public sealed class FakeWindowHost : IWindowHost
 
     public string Title { get; private set; } = "";
 
+    public int BroughtToFront { get; private set; }
+
     public void SetTitle(string title) => Title = title;
+
+    public void BringToFront() => BroughtToFront++;
 
     public void Deactivate() => Deactivated?.Invoke();
 
@@ -56,6 +64,32 @@ public sealed class FakeWindowOpener : IWindowOpener
     public void OpenWindow(MovedTab? movedTab = null) => Opened.Add(movedTab);
 }
 
+// Remembers the watched folder; Change reports a change in one of its folders, as the real watcher would.
+public sealed class FakeFolderWatcher : IFolderWatcher
+{
+    public string? WatchedFolder { get; private set; }
+
+    private Action<string>? changed;
+
+    public IDisposable Watch(string folder, Action<string> onChanged)
+    {
+        WatchedFolder = folder;
+        changed = onChanged;
+        return new Unwatch(this);
+    }
+
+    public void Change(string folder) => changed?.Invoke(folder);
+
+    private sealed class Unwatch(FakeFolderWatcher watcher) : IDisposable
+    {
+        public void Dispose()
+        {
+            watcher.WatchedFolder = null;
+            watcher.changed = null;
+        }
+    }
+}
+
 public sealed class FakeFileWatcher : IFileWatcher
 {
     public string? WatchedPath { get; private set; }
@@ -64,11 +98,14 @@ public sealed class FakeFileWatcher : IFileWatcher
 
     public Action? Gone { get; private set; }
 
-    public IDisposable Watch(string path, Action changed, Action gone)
+    public Action<string>? Renamed { get; private set; }
+
+    public IDisposable Watch(string path, Action changed, Action gone, Action<string> renamed)
     {
         WatchedPath = path;
         Changed = changed;
         Gone = gone;
+        Renamed = renamed;
         return new Unwatch(this);
     }
 
@@ -78,11 +115,93 @@ public sealed class FakeFileWatcher : IFileWatcher
     }
 }
 
+// Recycled items are moved to a folder of their own, and put back from it. The key is where each one went.
+public sealed class FakeRecycleBin(string folder) : IRecycleBin
+{
+    private readonly List<(string Original, string Recycled)> items = [];
+
+    // Everything ever recycled, in order.
+    public List<string> Recycled { get; } = [];
+
+    public bool Fails { get; set; }
+
+    public string Recycle(string path)
+    {
+        if (Fails || !(File.Exists(path) || Directory.Exists(path)))
+        {
+            throw new IOException($"Couldn't recycle {path}.");
+        }
+
+        Directory.CreateDirectory(folder);
+        var recycled = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+        if (Directory.Exists(path))
+        {
+            Directory.Move(path, recycled);
+        }
+        else
+        {
+            File.Move(path, recycled);
+        }
+
+        items.Add((path, recycled));
+        Recycled.Add(path);
+        return recycled;
+    }
+
+    public bool Restore(string key)
+    {
+        var index = items.FindIndex(item => item.Recycled == key);
+        var path = index < 0 ? null : items[index].Original;
+        if (path is null || File.Exists(path) || Directory.Exists(path))
+        {
+            return false;
+        }
+
+        var recycled = key;
+        if (Directory.Exists(recycled))
+        {
+            Directory.Move(recycled, path);
+        }
+        else
+        {
+            File.Move(recycled, path);
+        }
+
+        items.RemoveAt(index);
+        return true;
+    }
+
+    public void Empty() => items.Clear();
+}
+
+public sealed class FakeFileClipboard : IFileClipboard
+{
+    public ClipboardFiles? Content { get; set; }
+
+    public Task SetAsync(IReadOnlyList<string> paths, bool isCut)
+    {
+        Content = new ClipboardFiles(paths, isCut);
+        return Task.CompletedTask;
+    }
+
+    public Task<ClipboardFiles?> GetAsync() => Task.FromResult(Content);
+
+    public Task ClearAsync()
+    {
+        Content = null;
+        return Task.CompletedTask;
+    }
+}
+
 public sealed class FakeFileDrops : IFileDrops
 {
     public event Action<IReadOnlyList<string>>? Dropped;
 
+    public event Action<IReadOnlyList<string>, string>? DroppedOnExplorer;
+
     public void Drop(params string[] paths) => Dropped?.Invoke(paths);
+
+    public void DropOnExplorer(string folder, params string[] paths) => DroppedOnExplorer?.Invoke(paths, folder);
 }
 
 public sealed class FakeShellLauncher : IShellLauncher

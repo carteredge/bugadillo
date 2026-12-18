@@ -98,7 +98,7 @@ public sealed class SessionFileTests : IDisposable
         var read = await File.ReadAsync();
 
         Assert.Null(read.Session);
-        Assert.StartsWith("The session in", read.Error);
+        Assert.Contains("couldn't be read", read.Error);
     }
 
     [Fact]

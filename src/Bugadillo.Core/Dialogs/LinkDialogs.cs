@@ -6,9 +6,15 @@ public static class LinkDialogs
     private const string Run = "run";
     private const string Cancel = "cancel";
 
-    public static DialogRequest RunProgram(string path) => new(
+    public static DialogRequest RunProgram(string path) => RunProgramQuestion($"This link runs \"{Path.GetFileName(path)}\" ({path}). Run it only if you trust where this note came from.");
+
+    // Opening a program from the project explorer.
+    public static DialogRequest RunProjectProgram(string path) =>
+        RunProgramQuestion($"This runs \"{Path.GetFileName(path)}\" ({path}). Run it only if you trust where this project came from.");
+
+    private static DialogRequest RunProgramQuestion(string message) => new(
         "Run a Program?",
-        $"This link runs \"{Path.GetFileName(path)}\" ({path}). Run it only if you trust where this note came from.",
+        message,
         [new(Run, "Run"), new(Cancel, "Cancel", IsDefault: true)]);
 
     public static bool ToRunProgram(DialogResult? result) => result?.Choice == Run;

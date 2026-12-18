@@ -16,6 +16,14 @@ public sealed class ToolbarTests : UiTestContext
         toolbar.Find($"button[aria-label='{tooltip}']");
 
     [Fact]
+    public void ForAPlainTextFile_TheMarkdownButtonsAreOff()
+    {
+        var toolbar = Render<ToolbarButtons>(parameters => parameters.Add(shown => shown.IsPlainText, true));
+
+        Assert.True(Button(toolbar, "Insert Footnote").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public void ShowsTheButtonsWithIcons()
     {
         var toolbar = RenderToolbar();
@@ -76,7 +84,7 @@ public sealed class ToolbarTests : UiTestContext
     }
 
     [Fact]
-    public void InsertTable_Cancelled_ClosesThePickerAndRefocusesTheButton()
+    public void InsertTable_Canceled_ClosesThePickerAndRefocusesTheButton()
     {
         var toolbar = RenderToolbar();
         Button(toolbar, "Insert Table").Click();

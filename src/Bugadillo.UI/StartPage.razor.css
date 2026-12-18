@@ -1,7 +1,9 @@
 /* A page shown in a tab in place of a note: the new-tab page and the recovery tab. Auto margins center the content,
    and fall back to the top when the window is too small, so it scrolls. Its links, headings, and lists come from the
-   pages using it, so they're styled through ::deep. */
+   pages using it, so they're styled through ::deep. The page is a container, so pages can lay themselves out by its
+   own width, which the explorer and split groups take from. */
 .start-page {
+    container: start-page / inline-size;
     display: flex;
     flex: 1;
     min-height: 0;
@@ -13,6 +15,18 @@
     width: 100%;
     max-width: 32rem;
     margin: auto;
+}
+
+.start-page-content.wide {
+    max-width: 64rem;
+}
+
+/* A wide page stacks collapsible sections when narrow (StartPageSection.razor.css), so it sits at the top then;
+   centered, collapsing a section would move everything, the chevron included, out from under the pointer. */
+@container start-page (width < 720px) {
+    .start-page-content.wide {
+        margin-top: 0;
+    }
 }
 
 .start-page-content > ::deep :last-child {

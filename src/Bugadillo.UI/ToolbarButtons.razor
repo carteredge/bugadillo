@@ -45,13 +45,17 @@
     [Parameter]
     public bool IsPreview { get; set; }
 
+    // The active file is edited as plain text, so the Markdown buttons are off.
+    [Parameter]
+    public bool IsPlainText { get; set; }
+
     [Parameter]
     public EventCallback<CommandRequest> OnCommand { get; set; }
 
     private CommandStatus Status(ToolbarButton button) =>
         button.IsPlaceholder
             ? new CommandStatus(false)
-            : CommandAvailability.For(button.Command!, EditorState.Unavailable with { IsPreview = IsPreview }, Layout);
+            : CommandAvailability.For(button.Command!, EditorState.Unavailable with { IsPreview = IsPreview, IsPlainText = IsPlainText }, Layout);
 
     private static string Title(ToolbarButton button) =>
         button.IsPlaceholder ? $"{button.Tooltip} ({MenuList.NotAvailableYet.ToLowerInvariant()})" : button.Tooltip;

@@ -15,9 +15,12 @@ import { contextMenu } from "./contextMenu.js";
 import { fileDrop } from "./fileDrop.js";
 import { linkFollowing } from "./linkFollow.js";
 import { spellcheck } from "./spellcheck.js";
+import { brokenLinks } from "./brokenLinks.js";
+import { linkSuggestions } from "./linkSuggest.js";
 import { sync } from "./sync.js";
 
 const defaultSpellcheckDelay = 500;
+const defaultBrokenLinkDelay = 1000;
 
 const theme = EditorView.theme({
     "&": {
@@ -43,11 +46,20 @@ const clamp = (position, length) => Math.min(Math.max(position, 0), length);
 
 // One tab's editor on a note. The text and its version come from the note's central copy in C#, which `sync`
 // keeps it in step with; options.clientId names this tab to it. options.placement, from a tab moved from another
-// window or reopened from the session, sets where the selection and the top of the view start.
+// window or reopened from the session, sets where the selection and the top of the view start. options.plain edits the
+// file as plain text: no Markdown coloring, footnote tidying, link following, link suggestions, broken-link checks,
+// dropped-file links, or spellcheck.
 export function createEditor(parent, text, dotnet, options) {
     const placement = options.placement;
+    const plain = options.plain === true;
     const commands = editorCommands(dotnet);
     const spelling = spellcheck(text => dotnet.invokeMethodAsync("CheckSpelling", text), options.spellcheckDelay ?? defaultSpellcheckDelay);
+    const broken = brokenLinks(text => dotnet.invokeMethodAsync("FindBrokenLinks", text), options.brokenLinkDelay ?? defaultBrokenLinkDelay);
+    const suggest = {
+        notes: () => dotnet.invokeMethodAsync("SuggestNotes"),
+        headingsByName: (text, name) => dotnet.invokeMethodAsync("SuggestHeadingsByName", text, name),
+        headingsByLink: (text, link) => dotnet.invokeMethodAsync("SuggestHeadingsByLink", text, link),
+    };
     const drop = fileDrop(
         options.postDroppedFiles,
         (address, droppedFileName, linkText) => dotnet.invokeMethodAsync("WebAddressDropped", address, droppedFileName, linkText),
@@ -68,20 +80,21 @@ export function createEditor(parent, text, dotnet, options) {
             history(),
             drawSelection(),
             wordWrap(options.wordWrap ?? true),
-            markdown({ extensions: markdownExtensions }),
-            syntaxHighlighting(extraSyntaxHighlighting),
-            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-            footnotes(dotnet, options.footnoteCleanupDelay),
+            ...(plain ? [] : [
+                markdown({ extensions: markdownExtensions }),
+                syntaxHighlighting(extraSyntaxHighlighting),
+                syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+                footnotes(dotnet, options.footnoteCleanupDelay),
+            ]),
             findPanel(shortcutLabels(options.shortcuts), dotnet, options.findMatchCountLimit),
             lineSelectionMargin,
-            linkFollowing(url => dotnet.invokeMethodAsync("FollowLink", url)),
+            ...(plain ? [] : [linkFollowing(url => dotnet.invokeMethodAsync("FollowLink", url)), linkSuggestions(suggest)]),
             dragMove({ dragThreshold: options.dragThreshold, scrollMargin: options.dragScrollMargin }),
             keymap.of(editorKeymap(options.shortcuts, commands)),
             contextMenu(dotnet),
             synced.extension,
-            drop.extension,
-            spelling.extension,
-            EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "Note text" }),
+            ...(plain ? [] : [drop.extension, spelling.extension, broken.extension]),
+            EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": plain ? "Text" : "Note text" }),
             theme,
         ],
     });

@@ -196,7 +196,7 @@ public sealed class SpellCheckerTests : IDisposable
     }
 
     [Fact]
-    public async Task CancellingTheFormDialog_AddsNothing()
+    public async Task CancelingTheFormDialog_AddsNothing()
     {
         var (note, spelling) = await CreateAsync();
         var changed = false;

@@ -25,6 +25,9 @@ public sealed class SharedText(string text)
 
     public bool IsDirty => Text != savedText;
 
+    // The text last saved, or null when nothing on disk matches the text.
+    public string? SavedText => savedText;
+
     // New updates were accepted; editors that haven't seen them should pull.
     public event Action? Updated;
 
@@ -68,6 +71,22 @@ public sealed class SharedText(string text)
         updates.Add(new TextUpdate(HostClientId, ChangeSetJson.ReplaceAll(Text.Length, newText)));
         Text = newText;
         Updated?.Invoke();
+    }
+
+    // Edits made by the app rather than an editor, such as updating links: every editor receives them, and they count
+    // as unsaved changes. The edits are in order and don't overlap.
+    public void Edit(IReadOnlyList<Markdown.TextEdit> edits)
+    {
+        if (edits.Count == 0)
+        {
+            return;
+        }
+
+        var changes = ChangeSetJson.Edit(Text.Length, edits);
+        Text = ChangeSetJson.Apply(Text, changes);
+        updates.Add(new TextUpdate(HostClientId, changes));
+        Updated?.Invoke();
+        Edited?.Invoke(IsDirty);
     }
 
     // The text that is now on disk, so the text has unsaved changes exactly when it differs from it.

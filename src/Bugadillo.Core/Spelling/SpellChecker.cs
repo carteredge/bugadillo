@@ -1,6 +1,7 @@
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
 using Bugadillo.Core.Markdown;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Settings;
 using Microsoft.Extensions.Logging;
 using WeCantSpell.Hunspell;
@@ -12,13 +13,12 @@ public sealed record Misspelling(TextRange Range, string Word, IReadOnlyList<str
 
 // Checks the open note's spelling with the bundled Hunspell dictionary for its language. A word also counts as
 // correct if it's in the program's word list (dictionary.txt in the user data folder), the project's word list
-// (.bdproj/dictionary.txt in the note's folder), or was ignored with Ignore All since the app started. The note's
+// (.bdproj/dictionary.txt in the note's project), or was ignored with Ignore All since the app started. The note's
 // own front-matter setting turns spellcheck on or off over the project and program settings. A word after a leading
 // apostrophe is correct with or without it, since the apostrophe may be part of the word ('tis) or open a quote.
 public sealed class SpellChecker
 {
     public const string WordListFileName = "dictionary.txt";
-    public const string ProjectDataFolderName = ".bdproj";
 
     private readonly DialogService dialogs;
     private readonly SpellingSettings settings;
@@ -40,9 +40,10 @@ public sealed class SpellChecker
     // A word was added or ignored, so the note should be checked again.
     public event Action? WordsChanged;
 
-    public static bool CanAddToProject(NoteDocument note) => note.NoteFolder is not null;
+    public static bool CanAddToProject(NoteDocument note) => note.ProjectRoot is not null;
 
-    public static bool IsEnabled(NoteDocument note, string text) => NoteSpellcheckSetting.Read(text) ?? note.Settings.Spellcheck;
+    // A file edited as plain text is never checked.
+    public static bool IsEnabled(NoteDocument note, string text) => !note.IsPlainText && (NoteSpellcheckSetting.Read(text) ?? note.Settings.Spellcheck);
 
     public async Task<IReadOnlyList<TextRange>> MisspellingsAsync(NoteDocument note, string text)
     {
@@ -130,12 +131,12 @@ public sealed class SpellChecker
 
     private WordListFile? ProjectWords(NoteDocument note)
     {
-        if (note.NoteFolder is not { } folder)
+        if (note.ProjectRoot is not { } root)
         {
             return null;
         }
 
-        var path = Path.Combine(folder, ProjectDataFolderName, WordListFileName);
+        var path = Path.Combine(ProjectFile.DataFolderIn(root), WordListFileName);
         if (projectWords?.Path != path)
         {
             projectWords = new WordListFile(path);

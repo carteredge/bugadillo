@@ -1,6 +1,6 @@
 namespace Bugadillo.Core.Dialogs;
 
-// The dialogs the Project Settings page asks, and how their answers turn into values. A null answer means cancelled.
+// The dialogs the Project Settings page asks, and how their answers turn into values. A null answer means canceled.
 public static class SettingsDialogs
 {
     private const string Restore = "restore";

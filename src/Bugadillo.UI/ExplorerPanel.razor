@@ -1,0 +1,565 @@
+@implements IAsyncDisposable
+@inject Workspace Workspace
+@inject WindowLayout Layout
+@inject EditorSettings Settings
+@inject ExplorerOperations Operations
+@inject IFileDrops Drops
+@inject IJSRuntime JS
+
+<aside class="explorer" aria-label="Project explorer" @ref="panel">
+    @if (Workspace.ProjectRoot is null)
+    {
+        <div class="explorer-empty">
+            <button type="button" class="explorer-link" @onclick="Workspace.OpenProjectAsync" @ref="openFolderLink">Open Project/Folder...</button>
+        </div>
+    }
+    else
+    {
+        <div class="explorer-header">
+            <span class="explorer-title" title="@Workspace.ProjectRoot">@Tree.Title</span>
+            <button type="button" class="explorer-button" aria-label="New File" title="New File"
+                    @onclick="() => RunAsync(Commands.ExplorerNewFile)"><Icon Name="file-plus" /></button>
+            <button type="button" class="explorer-button" aria-label="New Folder" title="New Folder"
+                    @onclick="() => RunAsync(Commands.ExplorerNewFolder)"><Icon Name="folder-plus" /></button>
+            <button type="button" class="explorer-button @(isSearching ? "on" : null)" aria-label="Search" title="Search"
+                    aria-pressed="@(isSearching ? "true" : "false")" @onclick="ToggleSearchAsync"><Icon Name="search" /></button>
+            <button type="button" class="explorer-button" aria-label="More" title="More" aria-haspopup="menu"
+                    @onclick="OpenMoreMenu"><Icon Name="ellipsis" /></button>
+        </div>
+        @if (isSearching)
+        {
+            <input class="explorer-search" type="search" aria-label="Search file and folder names" value="@Tree.Filter"
+                   @oninput="args => Tree.SetFilter(args.Value?.ToString() ?? string.Empty)" @onkeydown="SearchKeyAsync" @ref="searchBox" />
+        }
+        <div class="explorer-tree" role="tree" tabindex="0" aria-label="@Tree.Title" aria-multiselectable="true" aria-activedescendant="@ActiveRowId"
+             data-folder="@Workspace.ProjectRoot" @onkeydown="TreeKeyAsync" @onclick="Tree.ClearCursor"
+             @oncontextmenu="OpenSpaceMenu" @oncontextmenu:preventDefault @ref="tree">
+            @if (naming is { Kind: not NameKind.Rename } atTop && IsRoot(atTop.Folder))
+            {
+                <div class="explorer-row naming" style="--depth: 0" @onclick:stopPropagation>@NewItemBox(atTop)</div>
+            }
+            @for (var index = 0; index < items.Count; index++)
+            {
+                var item = items[index];
+                var isSelected = Tree.IsSelected(item.Path);
+                var isRenaming = naming is { Kind: NameKind.Rename } rename && rename.Path == item.Path;
+                <div id="@RowId(index)" role="treeitem" class="@RowClass(item, isSelected)" style="--depth: @item.Depth"
+                     aria-level="@(item.Depth + 1)" aria-selected="@(isSelected ? "true" : "false")"
+                     aria-expanded="@(item.IsFolder ? (item.IsExpanded ? "true" : "false") : null)" title="@item.Path"
+                     data-path="@item.Path" data-folder="@(item.IsFolder ? item.Path : Path.GetDirectoryName(item.Path))"
+                     @onclick="args => ClickAsync(item, args)" @onclick:stopPropagation @ondblclick="() => DoubleClickAsync(item)"
+                     @oncontextmenu="args => OpenItemMenu(item, args)" @oncontextmenu:preventDefault @oncontextmenu:stopPropagation>
+                    @if (item.IsFolder)
+                    {
+                        <button type="button" class="explorer-chevron" tabindex="-1" aria-label="@(item.IsExpanded ? "Collapse" : "Expand")"
+                                @onclick="() => Tree.Toggle(item.Path)" @onclick:stopPropagation>
+                            <Icon Name="@(item.IsExpanded ? "chevron-down" : "chevron-right")" />
+                        </button>
+                    }
+                    else
+                    {
+                        <span class="explorer-chevron" aria-hidden="true"></span>
+                    }
+                    <Icon Name="@IconFor(item)" Class="explorer-icon" />
+                    @if (isRenaming)
+                    {
+                        <ExplorerNameBox Label="@($"Rename {item.Name}")" Initial="@item.Name" SelectedLength="@NameLength(item)"
+                                         IsUsable="name => ExplorerNames.CanUse(Path.GetDirectoryName(item.Path)!, name, item.Path)"
+                                         OnDone="name => FinishRenameAsync(item.Path, name)" />
+                    }
+                    else
+                    {
+                        <span class="explorer-name">@item.Name</span>
+                    }
+                </div>
+                @if (naming is { Kind: not NameKind.Rename } below && item.IsFolder && ProjectPaths.Same(below.Folder, item.Path))
+                {
+                    <div class="explorer-row naming" style="--depth: @(item.Depth + 1)" @onclick:stopPropagation>@NewItemBox(below)</div>
+                }
+            }
+        </div>
+    }
+    <div class="explorer-resize" aria-hidden="true" @ref="handle"></div>
+    <div class="explorer-drag-label" aria-hidden="true"></div>
+</aside>
+<ContextMenu @ref="menu" OnCommand="MenuCommandAsync" />
+
+@code {
+    private const string ModulePath = "./_content/Bugadillo.UI/explorer.js";
+
+    // The commands the panel runs itself; the rest of its menus' commands go to the shell.
+    private static readonly HashSet<string> PanelCommands =
+    [
+        Commands.ExplorerNewFile, Commands.ExplorerNewFolder, Commands.ExplorerCut, Commands.ExplorerCopy, Commands.ExplorerPaste,
+        Commands.ExplorerRename, Commands.ExplorerDelete, Commands.ExplorerDeletePermanently, Commands.ExplorerUndo,
+        Commands.ExplorerRedo, Commands.ExplorerSelectAll, Commands.ExplorerEditAsPlainText,
+    ];
+
+    private IReadOnlyList<ExplorerItem> items = [];
+    private ElementReference panel;
+    private ElementReference handle;
+    private ElementReference tree;
+    private ElementReference searchBox;
+    private ElementReference openFolderLink;
+    private ContextMenu? menu;
+    private IJSObjectReference? module;
+    private IJSObjectReference? registration;
+    private DotNetObjectReference<ExplorerPanel>? selfReference;
+    private bool isSearching;
+    private bool focusSearchAfterRender;
+    private bool focusTreeAfterRender;
+    private bool revealAfterRender;
+    private NameRequest? naming;
+
+    // The folder the right-click menu was opened on: the project's for empty space.
+    private string? menuFolder;
+
+    private enum NameKind
+    {
+        NewFile,
+        NewFolder,
+        Rename,
+    }
+
+    // The name box showing: for a new item in Folder, or renaming the item at Path.
+    private sealed record NameRequest(NameKind Kind, string Folder, string? Path = null);
+
+    [Parameter]
+    public EventCallback<CommandRequest> OnCommand { get; set; }
+
+    private ExplorerTree Tree => Workspace.Explorer;
+
+    private string? ActiveRowId => Tree.Selected is { } selected
+        ? items.Select((item, index) => (item, index)).Where(row => ProjectPaths.Same(row.item.Path, selected)).Select(row => RowId(row.index)).FirstOrDefault()
+        : null;
+
+    protected override void OnInitialized()
+    {
+        Tree.Changed += OnTreeChanged;
+        Workspace.Changed += OnTreeChanged;
+        Drops.DroppedOnExplorer += OnFilesDropped;
+    }
+
+    protected override void OnParametersSet() => items = Tree.Items();
+
+    // Ctrl + Shift + E: the tree, or the Open Project/Folder link when no project is open.
+    public async Task FocusAsync()
+    {
+        if (Workspace.ProjectRoot is null)
+        {
+            await openFolderLink.FocusAsync();
+            return;
+        }
+
+        if (Tree.Selected is null)
+        {
+            Tree.SelectFirst();
+        }
+
+        focusTreeAfterRender = true;
+        revealAfterRender = true;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void SetWidth(int width) => Layout.SetExplorerWidth(width);
+
+    // Items dragged within the tree: moved, or copied when Ctrl was held. Only paths in the project are taken.
+    [JSInvokable]
+    public async Task DropItemsAsync(string[] paths, string folder, bool copy)
+    {
+        if (!IsInProject(folder) || !paths.All(IsInProject))
+        {
+            return;
+        }
+
+        await (copy ? Operations.CopyAsync(paths, folder) : Operations.MoveAsync(paths, folder));
+    }
+
+    private static string RowId(int index) => $"explorer-row-{index}";
+
+    private static string IconFor(ExplorerItem item) => ExplorerItemKinds.Of(item) switch
+    {
+        ExplorerItemKind.Folder => "folder-filled",
+        ExplorerItemKind.DataFolder => "folder",
+        ExplorerItemKind.Note => "document",
+        ExplorerItemKind.Image => "image",
+        ExplorerItemKind.ProjectData => "settings",
+        _ => "file",
+    };
+
+    // A file's name starts selected up to its extension; a folder's all of it.
+    private static int NameLength(ExplorerItem item) =>
+        item.IsFolder || !Path.HasExtension(item.Name) ? item.Name.Length : Path.GetFileNameWithoutExtension(item.Name).Length;
+
+    private string RowClass(ExplorerItem item, bool isSelected)
+    {
+        var isFocused = Tree.Selected is { } focused && ProjectPaths.Same(item.Path, focused);
+        return string.Join(' ', new[] { "explorer-row", isSelected ? "selected" : null, isFocused ? "focused" : null }.OfType<string>());
+    }
+
+    private RenderFragment NewItemBox(NameRequest request) => __builder =>
+    {
+        <span class="explorer-chevron" aria-hidden="true"></span>
+        <Icon Name="@(request.Kind == NameKind.NewFolder ? "folder-filled" : "document")" Class="explorer-icon" />
+        <ExplorerNameBox Label="@(request.Kind == NameKind.NewFolder ? "New folder name" : "New file name")"
+                         IsUsable="name => ExplorerNames.CanUse(request.Folder, request.Kind == NameKind.NewFile ? ExplorerNames.ForNewFile(name) : name)"
+                         OnDone="name => FinishNewItemAsync(request, name)" />
+    };
+
+    private bool IsRoot(string folder) => Workspace.ProjectRoot is { } root && ProjectPaths.Same(folder, root);
+
+    private bool IsInProject(string path) => Workspace.ProjectRoot is { } root && (ProjectPaths.Same(path, root) || ProjectPaths.IsWithin(path, root));
+
+    // New items go in the selected folder, beside the selected file, or in the project's top folder.
+    private string TargetFolder()
+    {
+        if (Tree.Selected is { } selected && IsInProject(selected))
+        {
+            return Directory.Exists(selected) ? selected : Path.GetDirectoryName(selected)!;
+        }
+
+        return Workspace.ProjectRoot!;
+    }
+
+    private void OnTreeChanged() => InvokeAsync(() =>
+    {
+        items = Tree.Items();
+        StateHasChanged();
+    });
+
+    private void OnFilesDropped(IReadOnlyList<string> paths, string folder) => InvokeAsync(async () =>
+    {
+        if (IsInProject(folder))
+        {
+            await Operations.CopyAsync(paths, folder);
+        }
+    });
+
+    // Ctrl + click adds to the selection, and Shift + click selects a range, without opening anything.
+    private async Task ClickAsync(ExplorerItem item, MouseEventArgs args)
+    {
+        if (args.CtrlKey)
+        {
+            Tree.ToggleSelected(item.Path);
+            return;
+        }
+
+        if (args.ShiftKey)
+        {
+            Tree.SelectRange(item.Path);
+            return;
+        }
+
+        Tree.Select(item.Path);
+        await OpenSoftAsync(item.Path);
+    }
+
+    // A single click, or Space: a file is soft-opened; a folder or a system file is only selected.
+    private async Task OpenSoftAsync(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            await Workspace.OpenFromExplorerAsync(path, soft: true);
+        }
+    }
+
+    // The first click already soft-opened the file; the second keeps its tab.
+    private async Task DoubleClickAsync(ExplorerItem item)
+    {
+        if (!item.IsFolder)
+        {
+            await Workspace.OpenFromExplorerAsync(item.Path);
+        }
+    }
+
+    private async Task TreeKeyAsync(KeyboardEventArgs args)
+    {
+        if (Shortcuts.ExplorerCommandFor(args.Key, args.CtrlKey, args.ShiftKey, args.AltKey) is { } command)
+        {
+            await RunAsync(command);
+            return;
+        }
+
+        switch (args.Key)
+        {
+            case "ArrowDown" when args.CtrlKey:
+                Tree.MoveCursor(1);
+                break;
+            case "ArrowUp" when args.CtrlKey:
+                Tree.MoveCursor(-1);
+                break;
+            case "ArrowDown":
+                Tree.SelectNext(extend: args.ShiftKey);
+                break;
+            case "ArrowUp":
+                Tree.SelectPrevious(extend: args.ShiftKey);
+                break;
+            case " " when args.CtrlKey && Tree.Selected is { } cursor:
+                Tree.ToggleSelected(cursor);
+                return;
+            case " " when Tree.Selected is { } cursor:
+                Tree.Select(cursor);
+                await OpenSoftAsync(cursor);
+                return;
+            case "Escape":
+                Tree.ClearSelection();
+                return;
+            case "ArrowRight" when args.CtrlKey:
+                Tree.ExpandAll();
+                break;
+            case "ArrowLeft" when args.CtrlKey:
+                Tree.CollapseAll();
+                break;
+            case "ArrowRight":
+                Tree.SelectRight();
+                break;
+            case "ArrowLeft":
+                Tree.SelectLeft();
+                break;
+            case "Home":
+                Tree.SelectFirst();
+                break;
+            case "End":
+                Tree.SelectLast();
+                break;
+            case "Enter" when Tree.Selected is { } selected:
+                await Workspace.OpenFromExplorerAsync(selected);
+                return;
+            case "f" or "F" when args.CtrlKey:
+                await OpenSearchAsync();
+                return;
+            default:
+                return;
+        }
+
+        revealAfterRender = true;
+    }
+
+    private async Task RunAsync(string command, string? folder = null)
+    {
+        var selection = Tree.SelectedPaths;
+        switch (command)
+        {
+            case Commands.ExplorerNewFile:
+                StartNewItem(NameKind.NewFile, folder ?? TargetFolder());
+                break;
+            case Commands.ExplorerNewFolder:
+                StartNewItem(NameKind.NewFolder, folder ?? TargetFolder());
+                break;
+            case Commands.ExplorerCut or Commands.ExplorerCopy:
+                await Operations.CopyToClipboardAsync(selection, cut: command == Commands.ExplorerCut);
+                break;
+            case Commands.ExplorerPaste:
+                await Operations.PasteAsync(folder ?? TargetFolder());
+                break;
+            case Commands.ExplorerRename when Tree.Selected is { } selected && IsInProject(selected) && !IsRoot(selected):
+                naming = new NameRequest(NameKind.Rename, Path.GetDirectoryName(selected)!, ProjectPaths.Normalize(selected));
+                break;
+            case Commands.ExplorerDelete or Commands.ExplorerDeletePermanently:
+                await Operations.DeleteAsync(selection, permanently: command == Commands.ExplorerDeletePermanently);
+                break;
+            case Commands.ExplorerUndo:
+                await Operations.UndoAsync();
+                break;
+            case Commands.ExplorerRedo:
+                await Operations.RedoAsync();
+                break;
+            case Commands.ExplorerSelectAll:
+                Tree.SelectAll();
+                break;
+            case Commands.ExplorerEditAsPlainText when Tree.Selected is { } file:
+                await Workspace.EditAsPlainTextAsync(file);
+                break;
+        }
+    }
+
+    // A search hides most of the tree, so it ends before a name box opens; a collapsed folder opens to show the box.
+    private void StartNewItem(NameKind kind, string folder)
+    {
+        if (isSearching)
+        {
+            isSearching = false;
+            Tree.SetFilter(string.Empty);
+        }
+
+        if (!IsRoot(folder) && !Tree.IsExpanded(folder))
+        {
+            Tree.Toggle(folder);
+        }
+
+        Tree.Reveal(folder);
+        naming = new NameRequest(kind, folder);
+    }
+
+    // A new note opens in a normal tab; anything else stays selected in the tree.
+    private async Task FinishNewItemAsync(NameRequest request, string? name)
+    {
+        naming = null;
+        focusTreeAfterRender = true;
+        if (name is null)
+        {
+            return;
+        }
+
+        if (request.Kind == NameKind.NewFolder)
+        {
+            await Operations.CreateFolderAsync(request.Folder, name);
+            return;
+        }
+
+        if (await Operations.CreateFileAsync(request.Folder, name) is { } path && ExplorerItemKinds.OpensInEditor(path))
+        {
+            focusTreeAfterRender = false;
+            await Workspace.OpenFromExplorerAsync(path);
+        }
+    }
+
+    private async Task FinishRenameAsync(string path, string? name)
+    {
+        naming = null;
+        focusTreeAfterRender = true;
+        if (name is not null)
+        {
+            await Operations.RenameAsync(path, name);
+        }
+    }
+
+    private async Task ToggleSearchAsync()
+    {
+        if (isSearching)
+        {
+            CloseSearch();
+            return;
+        }
+
+        await OpenSearchAsync();
+    }
+
+    private Task OpenSearchAsync()
+    {
+        isSearching = true;
+        focusSearchAfterRender = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    // Esc clears the search and goes back to the tree; Enter or Down goes to the matches.
+    private Task SearchKeyAsync(KeyboardEventArgs args)
+    {
+        switch (args.Key)
+        {
+            case "Escape":
+                CloseSearch();
+                break;
+            case "Enter" or "ArrowDown":
+                Tree.SelectFirst();
+                focusTreeAfterRender = true;
+                revealAfterRender = true;
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void CloseSearch()
+    {
+        isSearching = false;
+        Tree.SetFilter(string.Empty);
+        focusTreeAfterRender = true;
+        revealAfterRender = true;
+    }
+
+    private void OpenMoreMenu(MouseEventArgs args) =>
+        menu?.Open(ContextMenus.Explorer, args.ClientX, args.ClientY, fromKeyboard: args.Detail == 0, _ => true,
+            item => item.Command == Commands.ToggleShowAllFiles ? Layout.ShowAllFiles : null);
+
+    // Right-clicking an item outside the selection selects it alone first, as in Windows Explorer.
+    private void OpenItemMenu(ExplorerItem item, MouseEventArgs args)
+    {
+        if (!Tree.IsSelected(item.Path))
+        {
+            Tree.Select(item.Path);
+        }
+
+        menuFolder = null;
+        menu?.Open(ContextMenus.ExplorerItem(Workspace.OpensScreen(item.Path)), args.ClientX, args.ClientY, fromKeyboard: args.Detail == 0, _ => true);
+    }
+
+    private void OpenSpaceMenu(MouseEventArgs args)
+    {
+        menuFolder = Workspace.ProjectRoot;
+        menu?.Open(ContextMenus.ExplorerSpace, args.ClientX, args.ClientY, fromKeyboard: args.Detail == 0, _ => true);
+    }
+
+    private async Task MenuCommandAsync(CommandRequest request)
+    {
+        if (PanelCommands.Contains(request.Command))
+        {
+            await RunAsync(request.Command, menuFolder);
+            return;
+        }
+
+        await OnCommand.InvokeAsync(request);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfReference = DotNetObjectReference.Create(this);
+            module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            registration = await module.InvokeAsync<IJSObjectReference>("registerExplorerPanel", panel, handle, selfReference, new
+            {
+                minimumWidth = Settings.MinimumExplorerWidthPixels,
+                maximumFraction = Settings.MaximumExplorerWidthFraction,
+                treeKeys = Shortcuts.ExplorerBindings(),
+                dragThreshold = Settings.DragThresholdPixels,
+            });
+        }
+
+        if (focusSearchAfterRender && isSearching)
+        {
+            focusSearchAfterRender = false;
+            await searchBox.FocusAsync();
+        }
+
+        if (focusTreeAfterRender && naming is null && Workspace.ProjectRoot is not null)
+        {
+            focusTreeAfterRender = false;
+            await tree.FocusAsync();
+        }
+
+        if (revealAfterRender && module is not null && ActiveRowId is { } id)
+        {
+            revealAfterRender = false;
+            await module.InvokeVoidAsync("revealRow", tree, id);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Tree.Changed -= OnTreeChanged;
+        Workspace.Changed -= OnTreeChanged;
+        Drops.DroppedOnExplorer -= OnFilesDropped;
+        try
+        {
+            if (registration is not null)
+            {
+                await registration.InvokeVoidAsync("dispose");
+                await registration.DisposeAsync();
+            }
+
+            if (module is not null)
+            {
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The web view is already gone when the window closes; there is nothing left to clean up.
+        }
+
+        selfReference?.Dispose();
+    }
+}

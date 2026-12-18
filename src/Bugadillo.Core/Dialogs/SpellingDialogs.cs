@@ -1,7 +1,7 @@
 namespace Bugadillo.Core.Dialogs;
 
 // A word after a leading apostrophe, as in 'tis, could be either form, so adding it asks which one. The forms are
-// links, like the Sort dialog's, and the ✕ cancels. A null answer means cancelled.
+// links, like the Sort dialog's, and the ✕ cancels. A null answer means canceled.
 public static class SpellingDialogs
 {
     private const string WithApostrophe = "withApostrophe";

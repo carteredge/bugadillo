@@ -1,5 +1,6 @@
 using Bugadillo.Core.Dialogs;
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Files;
 using Bugadillo.Core.Markdown;
 using Bugadillo.Core.Menus;
 using Bugadillo.Core.Settings;
@@ -93,6 +94,39 @@ public sealed class MarkdownEditorTests : UiTestContext
     }
 
     [Fact]
+    public async Task SuggestsLinks_AndFindsBrokenOnes_ForItsNote()
+    {
+        var module = JSInterop.SetupModule(EditorModule);
+        module.Mode = JSRuntimeMode.Loose;
+        await File.WriteAllTextAsync(UserFolder.File("other.md"), "# Other\n\n## Part\n");
+        tab = await OpenNoteTabAsync("note.md", "# Note");
+        var editor = Render<MarkdownEditor>(parameters => parameters.Add(editor => editor.Tab, tab)).Instance;
+
+        Assert.Contains(new NoteSuggestion("Other", "other.md", "other.md"), await editor.SuggestNotes());
+        Assert.Equal("other.md#part", (await editor.SuggestHeadingsByName("", "other"))[1].Link);
+        Assert.Equal("other.md#part", (await editor.SuggestHeadingsByLink("", "other.md"))[1].Link);
+        Assert.Equal([new TextRange(0, 12)], await editor.FindBrokenLinks("[x](gone.md) [y](other.md#part)"));
+
+        var options = JSInterop.Invocations.Single(invocation => invocation.Identifier == "createEditor").Arguments[3]!;
+        Assert.Equal(1000, options.GetType().GetProperty("brokenLinkDelay")!.GetValue(options));
+    }
+
+    [Fact]
+    public async Task APlainTextFile_IsEditedInPlainMode_WithoutTheCommentKey()
+    {
+        var module = JSInterop.SetupModule(EditorModule);
+        module.Mode = JSRuntimeMode.Loose;
+        tab = await OpenNoteTabAsync("list.txt", "plain");
+
+        Render<MarkdownEditor>(parameters => parameters.Add(editor => editor.Tab, tab));
+
+        var options = JSInterop.Invocations.Single(invocation => invocation.Identifier == "createEditor").Arguments[3]!;
+        Assert.Equal(true, options.GetType().GetProperty("plain")!.GetValue(options));
+        var shortcuts = (IReadOnlyList<Core.Keyboard.ShortcutBinding>)options.GetType().GetProperty("shortcuts")!.GetValue(options)!;
+        Assert.DoesNotContain(shortcuts, binding => binding.Command == Core.Keyboard.Commands.ToggleComment);
+    }
+
+    [Fact]
     public void StartsWithTheRememberedWordWrap()
     {
         Services.GetRequiredService<Core.Settings.UserData>().Settings.Set(Core.Settings.UserData.WordWrapKey, "false");
@@ -151,7 +185,7 @@ public sealed class MarkdownEditorTests : UiTestContext
     }
 
     [Fact]
-    public async Task Sort_CancelledDialog_ChangesNothing()
+    public async Task Sort_CanceledDialog_ChangesNothing()
     {
         var editor = RenderEditor();
 
@@ -189,7 +223,7 @@ public sealed class MarkdownEditorTests : UiTestContext
     }
 
     [Fact]
-    public async Task ClearFormatting_CancelledDialog_ChangesNothing()
+    public async Task ClearFormatting_CanceledDialog_ChangesNothing()
     {
         var editor = RenderEditor();
 
@@ -235,7 +269,7 @@ public sealed class MarkdownEditorTests : UiTestContext
     }
 
     [Fact]
-    public async Task InsertTable_CancelledDialog_InsertsNothing()
+    public async Task InsertTable_CanceledDialog_InsertsNothing()
     {
         var editor = RenderEditor();
 
@@ -281,7 +315,7 @@ public sealed class MarkdownEditorTests : UiTestContext
     }
 
     [Fact]
-    public async Task SortListCustom_CancelledDialog_ChangesNothing()
+    public async Task SortListCustom_CanceledDialog_ChangesNothing()
     {
         var editor = RenderEditor();
 
@@ -370,7 +404,7 @@ public sealed class MarkdownEditorTests : UiTestContext
         Assert.DoesNotContain(editor.FindAll(".menu-label"), label => label.TextContent == "Add to Project Dictionary");
         Choose(editor, "Add to Dictionary");
 
-        Assert.Equal("Zorblat\n", File.ReadAllText(Path.Combine(UserFolder.Path, "dictionary.txt")));
+        editor.WaitForAssertion(() => Assert.Equal("Zorblat\n", File.ReadAllText(Path.Combine(UserFolder.Path, "dictionary.txt"))));
         Assert.Empty(await editor.Instance.CheckSpelling("Zorblat"));
         editor.WaitForAssertion(() => Assert.Single(editorObject.Invocations, invocation => invocation.Identifier == "recheckSpelling"));
     }

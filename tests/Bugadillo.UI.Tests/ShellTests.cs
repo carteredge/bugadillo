@@ -156,6 +156,55 @@ public sealed class ShellTests : UiTestContext
         shell.InvokeAsync(() => shell.Instance.RunCommandAsync(new CommandRequest(command, arguments)));
 
     [Fact]
+    public async Task FolderCommands_OpenRecentAndCloseTheWindowsFolder()
+    {
+        var shell = Render<Shell>();
+        var project = UserFolder.File("Project");
+        Directory.CreateDirectory(project);
+        FileDialogs.FolderAnswers.Enqueue(project);
+
+        await RunAsync(shell, Commands.OpenProject);
+        Assert.Equal(project, Workspace.ProjectRoot);
+        shell.WaitForAssertion(() => Assert.Equal("Project", shell.Find(".explorer-title").TextContent));
+
+        await RunAsync(shell, Commands.CloseProject);
+        Assert.Null(Workspace.ProjectRoot);
+        await RunAsync(shell, Commands.OpenRecentProject, project);
+        Assert.Equal(project, Workspace.ProjectRoot);
+        await RunAsync(shell, Commands.ClearRecentProjects);
+        Assert.Empty(Workspace.RecentProjects);
+    }
+
+    [Fact]
+    public async Task ThePanel_CanBeHiddenAndFocused_AndHasTheRememberedWidth()
+    {
+        var shell = Render<Shell>();
+        Assert.Contains("--explorer-width: 256px", shell.Find(".shell").GetAttribute("style"));
+        Layout.SetExplorerWidth(320);
+        shell.WaitForAssertion(() => Assert.Contains("--explorer-width: 320px", shell.Find(".shell").GetAttribute("style")));
+
+        await RunAsync(shell, Commands.ToggleExplorer);
+        shell.WaitForAssertion(() => Assert.Empty(shell.FindAll(".explorer")));
+        Assert.Contains("explorer-hidden", shell.Find(".shell").ClassName);
+
+        await RunAsync(shell, Commands.FocusExplorer);
+        shell.WaitForAssertion(() => Assert.NotNull(shell.Find(".explorer-link")));
+        Assert.True(Layout.ExplorerVisible);
+    }
+
+    [Fact]
+    public async Task ProjectSettings_IsOfferedOnlyForANoteInAProject()
+    {
+        var shell = await RenderWithNoteAsync();
+        await shell.Find(".menu-bar-item").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        bool IsEnabled(string label) =>
+            shell.FindAll("[role=menuitem]").Single(item => item.TextContent.Contains(label)).GetAttribute("aria-disabled") != "true";
+
+        shell.WaitForAssertion(() => Assert.False(IsEnabled("Project Settings")));
+        Assert.False(IsEnabled("Close Project"));
+    }
+
+    [Fact]
     public async Task FileCommands_GoToTheActiveNote()
     {
         var path = UserFolder.File("note.md");
@@ -250,7 +299,9 @@ public sealed class ShellTests : UiTestContext
     [Fact]
     public async Task ProjectSettings_OpenInTheirOwnTab_WhereEditingStops()
     {
-        var shell = await RenderWithNoteAsync();
+        await OpenNoteTabAsync("note.md", "# Note");
+        var shell = Render<Shell>();
+        shell.WaitForAssertion(() => Assert.Contains(JSInterop.Invocations, invocation => invocation.Identifier == "createEditor"));
 
         await RunAsync(shell, Commands.ProjectSettings);
         await RunAsync(shell, Commands.ProjectSettings);

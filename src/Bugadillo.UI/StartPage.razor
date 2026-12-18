@@ -1,5 +1,5 @@
 <section class="start-page" aria-label="@Label">
-    <div class="start-page-content">
+    <div class="start-page-content @(Wide ? "wide" : null)">
         @ChildContent
     </div>
 </section>
@@ -10,4 +10,8 @@
 
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
+
+    // Lets the content grow past a single column's width when the page has room.
+    [Parameter]
+    public bool Wide { get; set; }
 }

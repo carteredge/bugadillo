@@ -20,6 +20,19 @@ public sealed class CommandAvailabilityTests
         Assert.Equal(enabled, CommandAvailability.For(command, Editing, new WindowLayout()).Enabled);
 
     [Theory]
+    [InlineData(Commands.TogglePreview, false)]
+    [InlineData(Commands.ToggleSpellcheck, false)]
+    [InlineData(Commands.ClearFormatting, false)]
+    [InlineData(Commands.ToggleComment, false)]
+    [InlineData(Commands.InsertTable, false)]
+    [InlineData(Commands.SortListCustom, false)]
+    [InlineData(Commands.SortAscending, true)]
+    [InlineData(Commands.Find, true)]
+    [InlineData(Commands.Undo, true)]
+    public void For_APlainTextFile_DisablesMarkdownCommands(string command, bool enabled) =>
+        Assert.Equal(enabled, CommandAvailability.For(command, Editing with { IsPlainText = true }, new WindowLayout()).Enabled);
+
+    [Theory]
     [InlineData(Commands.Undo, false)]
     [InlineData(Commands.Find, false)]
     [InlineData(Commands.InsertTable, false)]
@@ -105,6 +118,28 @@ public sealed class CommandAvailabilityTests
     }
 
     [Fact]
+    public void ProjectSettings_NeedsTheNoteToBeInAProject_AndCloseFolder_AnOpenFolder()
+    {
+        Assert.False(CommandAvailability.For(Commands.ProjectSettings, Editing, new WindowLayout()).Enabled);
+        Assert.True(CommandAvailability.For(Commands.ProjectSettings, Editing, new WindowLayout(), FileStatus.Default with { HasProject = true }).Enabled);
+        Assert.False(CommandAvailability.For(Commands.ProjectSettings, Editing with { IsOtherPage = true }, new WindowLayout(), FileStatus.Default with { HasProject = true }).Enabled);
+        Assert.False(CommandAvailability.For(Commands.CloseProject, Editing, new WindowLayout()).Enabled);
+        Assert.True(CommandAvailability.For(Commands.CloseProject, Editing, new WindowLayout(), FileStatus.Default with { IsProjectOpen = true }).Enabled);
+    }
+
+    [Fact]
+    public void TheExplorerToggles_ShowTheLayoutsState()
+    {
+        var layout = new WindowLayout();
+        layout.ToggleShowAllFiles();
+
+        Assert.Equal(new CommandStatus(true, true), CommandAvailability.For(Commands.ToggleExplorer, Editing, layout));
+        Assert.Equal(new CommandStatus(true, true), CommandAvailability.For(Commands.ToggleShowAllFiles, Editing, layout));
+        layout.ToggleExplorer();
+        Assert.Equal(new CommandStatus(true, false), CommandAvailability.For(Commands.ToggleExplorer, Editing, layout));
+    }
+
+    [Fact]
     public void AutoSave_ShowsItsState_AndIsAlwaysEnabled()
     {
         var on = CommandAvailability.For(Commands.ToggleAutoSave, Editing, new WindowLayout(), FileStatus.Default with { AutoSave = true });
@@ -150,7 +185,7 @@ public sealed class CommandAvailabilityTests
     [Fact]
     public void ASubmenuWithAMessage_Opens_ThoughTheMessageCantBeChosen()
     {
-        var recent = MenuBar.Create([])[0].Items.Single(item => item.Label == "Open Recent File");
+        var recent = MenuBar.Create([], [])[0].Items.Single(item => item.Label == "Open Recent File");
 
         Assert.True(CommandAvailability.IsEnabled(recent, Editing, new WindowLayout()));
         Assert.False(CommandAvailability.IsEnabled(recent.Items[0], Editing, new WindowLayout()));

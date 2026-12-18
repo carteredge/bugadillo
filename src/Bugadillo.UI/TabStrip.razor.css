@@ -1,14 +1,22 @@
+/* The scroll bar shows only while hovered, over the bottom of the tabs. Tabs have a fixed height rather than 100%,
+   which would shrink them by the bar's height. The 1px is the group strip's bottom border (GroupArea.razor.css). */
 .tab-strip {
     display: flex;
     height: 100%;
     overflow-x: auto;
     overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.tab-strip:hover {
     scrollbar-width: thin;
 }
 
 .tab {
     display: flex;
     flex: none;
+    height: calc(var(--tab-strip-height) - 1px);
+    box-sizing: border-box;
     gap: 0.25rem;
     align-items: center;
     max-width: 14rem;
@@ -47,6 +55,25 @@
     box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
     opacity: 0.9;
     pointer-events: none;
+}
+
+/* What tells apart tabs whose notes have the same title: part of the folder, or the file name. */
+.tab-detail {
+    overflow: hidden;
+    color: var(--muted-text);
+    font-size: 0.85em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A soft-opened tab is reused by the explorer's next single click until it's kept. */
+.tab.soft .tab-title {
+    font-style: italic;
+}
+
+/* A note whose file is gone (deleted or moved away) is crossed out; saving it creates the file again. */
+.tab.missing .tab-title {
+    text-decoration: line-through;
 }
 
 .tab-title {

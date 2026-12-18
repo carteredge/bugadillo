@@ -151,6 +151,24 @@ describe("registerApplicationShortcuts", () => {
         registration.dispose();
     });
 
+    it("leaves a key to an element that owns it while focus is inside it", () => {
+        const dotnet = fakeDotnet();
+        const tree = document.createElement("div");
+        tree.className = "explorer-tree";
+        document.body.append(tree);
+        const owners = [{ selector: ".explorer-tree", bindings: [{ command: "explorerNewFile", key: "+", control: true, shift: false, alt: false }] }];
+        const registration = registerApplicationShortcuts(dotnet, bindings, owners);
+
+        const inTree = key(tree, "+", { ctrlKey: true });
+        const elsewhere = key(document.body, "+", { ctrlKey: true });
+
+        expect(inTree.defaultPrevented).toBe(false);
+        expect(elsewhere.defaultPrevented).toBe(true);
+        expect(dotnet.invokeMethodAsync).toHaveBeenCalledTimes(1);
+        registration.dispose();
+        tree.remove();
+    });
+
     it("reports releasing Ctrl, which settles Ctrl + Tab on a tab, until disposed", () => {
         const dotnet = fakeDotnet();
         const registration = registerApplicationShortcuts(dotnet, bindings);

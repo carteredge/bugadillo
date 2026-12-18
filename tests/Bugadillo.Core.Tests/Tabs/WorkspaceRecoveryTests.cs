@@ -141,7 +141,7 @@ public sealed class WorkspaceRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ClosingSeveralTabs_AsksAboutTheCopiesFirst_AndDeletesNothingIfTheNotesQuestionIsCancelled()
+    public async Task ClosingSeveralTabs_AsksAboutTheCopiesFirst_AndDeletesNothingIfTheNotesQuestionIsCanceled()
     {
         await WriteCopyAsync(null, "# Copy");
         await WriteCopyAsync(null, "# Restored", minutesAgo: 1);
@@ -194,7 +194,7 @@ public sealed class WorkspaceRecoveryTests : IAsyncLifetime
     [Theory]
     [InlineData("save", "mine", true)]
     [InlineData(null, "on disk", false)]
-    public async Task SavingAFileWhoseCopyIsListed_AlertsOnce_UnlessCancelled(string? choice, string onDisk, bool savedAgainWithoutAsking)
+    public async Task SavingAFileWhoseCopyIsListed_AlertsOnce_UnlessCanceled(string? choice, string onDisk, bool savedAgainWithoutAsking)
     {
         var path = await harness.WriteNoteAsync("saved.md", "on disk");
         await WriteCopyAsync(path, "copy text");

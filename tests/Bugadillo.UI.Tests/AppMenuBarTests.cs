@@ -30,7 +30,7 @@ public sealed class AppMenuBarTests : UiTestContext
             .Add(bar => bar.GetEditorState, () => Task.FromResult(Editing)));
         OpenMenu(menuBar, "File");
 
-        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"])));
+        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"], [])));
         Item(menuBar, "Open Recent File").Click();
         Assert.Equal("true", Item(menuBar, "No recent files").GetAttribute("aria-disabled"));
         Assert.Null(Item(menuBar, "No recent files").GetAttribute("title"));
@@ -38,7 +38,7 @@ public sealed class AppMenuBarTests : UiTestContext
         Assert.Empty(requests);
 
         OpenMenu(menuBar, "File");
-        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"])));
+        menuBar.Render(parameters => parameters.Add(bar => bar.Menus, MenuBar.Create([@"C:\a.md"], [])));
         OpenMenu(menuBar, "File");
         Item(menuBar, "Open Recent File").Click();
         Item(menuBar, @"1 C:\a.md").Click();

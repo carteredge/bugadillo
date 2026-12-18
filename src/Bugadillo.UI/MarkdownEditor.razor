@@ -7,6 +7,8 @@
 @inject RememberedPreferences Preferences
 @inject SpellChecker Spelling
 @inject SpellingSettings SpellingConfiguration
+@inject LinkSuggestions LinkSuggestions
+@inject BrokenLinks BrokenLinks
 
 <div class="markdown-editor @Class" @ref="container"></div>
 <ContextMenu @ref="contextMenu" OnCommand="RunContextMenuCommandAsync" />
@@ -113,6 +115,20 @@
     public Task FollowLink(string link) => OnFollowLink.InvokeAsync(link);
 
     [JSInvokable]
+    public Task<IReadOnlyList<NoteSuggestion>> SuggestNotes() => LinkSuggestions.NotesAsync(Note);
+
+    [JSInvokable]
+    public Task<IReadOnlyList<HeadingSuggestion>> SuggestHeadingsByName(string text, string noteName) =>
+        LinkSuggestions.HeadingsByNameAsync(Note, text, noteName);
+
+    [JSInvokable]
+    public Task<IReadOnlyList<HeadingSuggestion>> SuggestHeadingsByLink(string text, string link) =>
+        LinkSuggestions.HeadingsByLinkAsync(Note, text, link);
+
+    [JSInvokable]
+    public Task<IReadOnlyList<TextRange>> FindBrokenLinks(string text) => BrokenLinks.FindAsync(Note.NotePath, text);
+
+    [JSInvokable]
     public string? WebAddressDropped(string address, string? droppedFileName, string? linkText) =>
         DroppedFileLinks.ForWebAddress(address, droppedFileName, linkText);
 
@@ -216,7 +232,7 @@
             return;
         }
 
-        var state = EditorState.From(snapshot, isPreview: false);
+        var state = EditorState.From(snapshot, isPreview: false) with { IsPlainText = Note.IsPlainText };
         menuText = snapshot.Text;
         menuMisspelling = await MisspellingAtAsync(snapshot);
         var menu = ContextMenus.Editor(state.IsInList, menuMisspelling, SpellChecker.CanAddToProject(Note));
@@ -324,9 +340,11 @@
             findMatchCountLimit = Settings.FindMatchCountLimit,
             dragThreshold = Settings.DragThresholdPixels,
             dragScrollMargin = Settings.DragScrollMarginPixels,
-            shortcuts = Shortcuts.EditorBindings(),
+            shortcuts = Shortcuts.EditorBindings(Note.IsPlainText),
+            plain = Note.IsPlainText,
             wordWrap = Preferences.WordWrap,
             spellcheckDelay = SpellingConfiguration.CheckDelayMilliseconds,
+            brokenLinkDelay = Settings.BrokenLinkCheckDelayMilliseconds,
             clientId = Tab.Id,
             version = Note.Text.Version,
             placement = StartPlacement is { } start ? new EditorPlacement(start.Anchor, start.Head, start.Top) : null,

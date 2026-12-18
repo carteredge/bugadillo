@@ -22,4 +22,7 @@ public interface IWindowHost
     string? DesktopId { get; }
 
     void SetTitle(string title);
+
+    // Brings the window in front of the others and gives it focus, as when its folder is opened from another window.
+    void BringToFront();
 }

@@ -1,6 +1,8 @@
 using System.Text;
 using Bugadillo.Core.Dialogs;
+using Bugadillo.Core.Display;
 using Bugadillo.Core.Documents;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Sessions;
 using Bugadillo.Core.Settings;
 using Bugadillo.Core.Tabs;
@@ -10,7 +12,8 @@ namespace Bugadillo.Tests.Fakes;
 
 // A window's workspace with fake host services, temporary folders for notes and user data, and helpers for typing
 // into a note and letting time pass. Dialogs are answered from Answers. Windows opened from one harness share its
-// notes, folders, and session.
+// notes, folders, and session. Unless created without one, the notes folder counts as an open project (without being
+// open in the explorer), as most tests of project settings expect.
 public sealed class WorkspaceHarness : IDisposable
 {
     private readonly List<Task> dispatched = [];
@@ -24,14 +27,21 @@ public sealed class WorkspaceHarness : IDisposable
         ownsFolders = first is null;
         UserData = userData;
         Answers = new DialogAnswers(Dialogs);
-        OpenNotes = first?.OpenNotes ?? new OpenNotes(FileDialogs, Watcher, saving, userData, Clock, NullLoggerFactory.Instance);
+        Projects = first?.Projects ?? new OpenProjects();
+        OpenNotes = first?.OpenNotes ?? new OpenNotes(FileDialogs, Watcher, saving, userData, Projects, Clock, NullLoggerFactory.Instance);
         OpenWindows = first?.OpenWindows ?? new OpenWindows();
         SessionFile = first?.SessionFile ?? SessionFile.In(appData.Path);
         Restore = first?.Restore ?? new SessionRestore(session, reopenFiles: true);
         Recorder = first?.Recorder ?? new SessionRecorder(
             OpenWindows, OpenNotes, SessionFile, Restore, userData, new SessionSettings(), Clock, NullLogger<SessionRecorder>.Instance);
+        Explorer = new ExplorerTree(FolderWatcher, Layout);
+        Histories = first?.Histories ?? new ProjectHistories();
+        RecycleBin = first?.RecycleBin ?? new FakeRecycleBin(Path.Combine(appData.Path, "bin"));
+        Clipboard = first?.Clipboard ?? new FakeFileClipboard();
+        Operations = new ExplorerOperations(Dialogs, OpenNotes, Explorer, Histories, RecycleBin, Clipboard, userData, NullLogger<ExplorerOperations>.Instance);
         Workspace = new Workspace(
-            Dialogs, FileDialogs, Window, Drops, OpenNotes, OpenWindows, Opener, userData, saving, Restore, Recorder, NullLogger<Workspace>.Instance)
+            Dialogs, FileDialogs, Window, Drops, OpenNotes, OpenWindows, Opener, userData, saving, Restore, Recorder, Explorer, Projects, Shell,
+            NullLogger<Workspace>.Instance)
         {
             InsertAtDrop = (tab, text) =>
             {
@@ -57,6 +67,24 @@ public sealed class WorkspaceHarness : IDisposable
 
     public FakeFileDrops Drops { get; } = new();
 
+    public FakeFolderWatcher FolderWatcher { get; } = new();
+
+    public FakeShellLauncher Shell { get; } = new();
+
+    public WindowLayout Layout { get; } = new();
+
+    public ExplorerTree Explorer { get; }
+
+    public ProjectHistories Histories { get; }
+
+    public FakeRecycleBin RecycleBin { get; }
+
+    public FakeFileClipboard Clipboard { get; }
+
+    public ExplorerOperations Operations { get; }
+
+    public OpenProjects Projects { get; }
+
     public FakeWindowOpener Opener { get; } = new();
 
     public OpenWindows OpenWindows { get; }
@@ -81,7 +109,8 @@ public sealed class WorkspaceHarness : IDisposable
 
     public string RecoveryFolder => Path.Combine(AppData.Path, "recovery");
 
-    public static async Task<WorkspaceHarness> CreateAsync(SavingSettings? saving = null, string? programSettings = null, SavedSession? session = null)
+    public static async Task<WorkspaceHarness> CreateAsync(
+        SavingSettings? saving = null, string? programSettings = null, SavedSession? session = null, bool notesFolderIsProject = true)
     {
         var notes = new TemporaryFolder();
         var appData = new TemporaryFolder();
@@ -90,7 +119,13 @@ public sealed class WorkspaceHarness : IDisposable
             await File.WriteAllTextAsync(Path.Combine(appData.Path, "settings.yaml"), programSettings);
         }
 
-        return new WorkspaceHarness(await UserData.LoadAsync(appData.Path), saving ?? new SavingSettings(), notes, appData, first: null, session);
+        var harness = new WorkspaceHarness(await UserData.LoadAsync(appData.Path), saving ?? new SavingSettings(), notes, appData, first: null, session);
+        if (notesFolderIsProject)
+        {
+            harness.Projects.Add(notes.Path);
+        }
+
+        return harness;
     }
 
     // A second window: its own workspace and dialogs, sharing this one's notes, windows, folders, and session.
@@ -142,6 +177,7 @@ public sealed class WorkspaceHarness : IDisposable
     public void Dispose()
     {
         Workspace.Dispose();
+        Explorer.Dispose();
         if (ownsFolders)
         {
             Recorder.Dispose();

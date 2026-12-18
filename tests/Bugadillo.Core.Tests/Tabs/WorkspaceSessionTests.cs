@@ -1,4 +1,5 @@
 using System.Text;
+using Bugadillo.Core.Projects;
 using Bugadillo.Core.Files;
 using Bugadillo.Core.Hosting;
 using Bugadillo.Core.Sessions;
@@ -77,6 +78,7 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
     public async Task AWindowIsRecorded_WithItsLayoutTabsPinsActiveTabsAndPlace()
     {
         var harness = await CreateAsync();
+        harness.Projects.Add(folder.Path);
         harness.Window.Frame = new WindowFrame(1, 2, 300, 400, IsMaximized: false);
         harness.Window.DesktopId = "desktop";
         await harness.StartAsync();
@@ -89,7 +91,7 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
         var untitled = harness.Note;
         Type(untitled, "draft");
         workspace.SetPinned(aTab, true);
-        workspace.ShowProjectSettings(aTab);
+        await workspace.ShowProjectSettingsAsync(aTab);
         workspace.Activate(bTab);
         workspace.Split(bTab, SplitSide.Right);
         aTab.Placement = new TabPlacement(0, 0, 0, false, 0);
@@ -103,14 +105,14 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
         Assert.Equal([0.5, 0.5], split.Sizes);
         var left = Assert.IsType<SavedGroup>(split.Children[0]);
         Assert.Equal(
-            [Note(a.NotePath, a.RecoveryId, pinned: true, Placement), new SavedTab(TabKind.ProjectSettings, a.NotePath), Note(bTab.Document!.NotePath, bTab.Document.RecoveryId), Note(null, untitled.RecoveryId)],
+            [Note(a.NotePath, a.RecoveryId, pinned: true, Placement), new SavedTab(TabKind.ProjectSettings, ProjectFile.In(folder.Path)), Note(bTab.Document!.NotePath, bTab.Document.RecoveryId), Note(null, untitled.RecoveryId)],
             left.Tabs);
         Assert.Equal(2, left.ActiveTab);
         Assert.Equal(Note(bTab.Document.NotePath, bTab.Document.RecoveryId), Assert.Single(Assert.IsType<SavedGroup>(split.Children[1]).Tabs));
         Assert.Equal((1, new WindowFrame(1, 2, 300, 400, false), "desktop"), (kept.ActiveGroup, kept.Frame, kept.DesktopId));
 
         var savedLeft = Assert.IsType<SavedGroup>(Assert.IsType<SavedSplit>(saved.Layout).Children[0]);
-        Assert.Equal([Note(a.NotePath, pinned: true, placement: Placement), new SavedTab(TabKind.ProjectSettings, a.NotePath), Note(bTab.Document.NotePath)], savedLeft.Tabs);
+        Assert.Equal([Note(a.NotePath, pinned: true, placement: Placement), new SavedTab(TabKind.ProjectSettings, ProjectFile.In(folder.Path)), Note(bTab.Document.NotePath)], savedLeft.Tabs);
     }
 
     [Fact]
@@ -142,7 +144,11 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
             Group(0, Note(b)),
         ], [0.3, 0.7]), activeGroup: 1)]);
 
-        var harness = await ReopenAsync(session);
+        var harness = await ReopenAsync(session, created =>
+        {
+            created.Projects.Add(folder.Path);
+            return Task.CompletedTask;
+        });
 
         var workspace = harness.Workspace;
         Assert.Equal(2, workspace.Groups.Count);
@@ -151,7 +157,7 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
         Assert.True(left.Tabs[0].IsPinned);
         Assert.Equal(Placement, left.Tabs[0].StartPlacement);
         Assert.Equal(Placement, left.Tabs[0].Placement);
-        Assert.Same(left.Tabs[0].Document, left.Tabs[1].Document);
+        Assert.True(left.Tabs[1].Document!.IsProjectSettings);
         Assert.Equal(left.Tabs[2], left.Active);
         Assert.Equal(right.Tabs[0], workspace.ActiveTab);
         Assert.Same(left.Tabs[2].Document, right.Tabs[0].Document);
@@ -225,6 +231,62 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
 
         Assert.Equal(("Kept", true), (harness.Note.Title, harness.Note.IsDirty));
         Assert.Empty(harness.Answers.Shown);
+    }
+
+    [Fact]
+    public async Task AtExit_ANoteWhoseFileIsGone_IsKeptWithItsLastSavedText_AndComesBackCrossedOut()
+    {
+        var harness = await CreateAsync();
+        await harness.StartAsync();
+        var gone = await NoteAsync("gone.md", "# Gone");
+        var note = await harness.OpenAsync(gone);
+        harness.Answers.Then("ok");
+        File.Delete(gone);
+        harness.Watcher.Gone!();
+        await harness.SettleAsync();
+        Type(note, "# Gone\n\nedits");
+        harness.Answers.Then("dontSave");
+
+        Assert.True(await harness.Workspace.ConfirmExitAsync());
+
+        var session = (await harness.SessionFile.ReadAsync()).Session!;
+        var saved = ((SavedGroup)session.Windows.Single().Layout).Tabs.Single();
+        Assert.Equal((gone, note.RecoveryId), (saved.Path, saved.RecoveryId));
+        var copy = (await new RecoveryStore(harness.RecoveryFolder).AllAsync()).Single();
+        Assert.Equal(("# Gone", true), (copy.Text, copy.IsUnedited));
+
+        var reopened = await ReopenAsync(session, created => new RecoveryStore(created.RecoveryFolder).WriteAsync(copy));
+        Assert.Equal(("# Gone", true, false), (reopened.Note.Text.Text, reopened.Note.IsMissing, reopened.Note.IsDirty));
+        Assert.Empty(reopened.Workspace.RecoveryCopies);
+        Assert.Empty(reopened.Answers.Shown);
+    }
+
+    [Fact]
+    public async Task UneditedCopiesNoTabClaims_AreDiscardedAtStart_WhileUnsavedWorkIsListed()
+    {
+        var unedited = new RecoveryCopy(new RecoveryKey(folder.File("gone.md"), "unedited"), "# Gone", DateTimeOffset.UtcNow, IsUnedited: true);
+        var edited = new RecoveryCopy(new RecoveryKey(folder.File("work.md"), "edited"), "# Work", DateTimeOffset.UtcNow);
+        async Task WriteBothAsync(WorkspaceHarness created)
+        {
+            await new RecoveryStore(created.RecoveryFolder).WriteAsync(unedited);
+            await new RecoveryStore(created.RecoveryFolder).WriteAsync(edited);
+        }
+
+        var restored = await ReopenAsync(new SavedSession([Window(Group(0, Note(null, "nothing")))]), WriteBothAsync);
+        var started = await CreateAsync();
+        await WriteBothAsync(started);
+        await started.StartAsync();
+
+        foreach (var harness in new[] { restored, started })
+        {
+            Assert.Equal("edited", Assert.Single(harness.Workspace.RecoveryCopies).Key.Id);
+            Assert.Equal(2, Directory.GetFiles(harness.RecoveryFolder).Length);
+        }
+
+        var onlyUnedited = await CreateAsync();
+        await new RecoveryStore(onlyUnedited.RecoveryFolder).WriteAsync(unedited);
+        await onlyUnedited.StartAsync();
+        Assert.Equal([TabKind.NewTab], onlyUnedited.Workspace.AllTabs.Select(tab => tab.Kind));
     }
 
     [Fact]
@@ -394,7 +456,7 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
     [Theory]
     [InlineData("cancel", false)]
     [InlineData("dontSave", true)]
-    public async Task Exit_EndsTheSession_UnlessItsCancelled(string answer, bool ends)
+    public async Task Exit_EndsTheSession_UnlessItsCanceled(string answer, bool ends)
     {
         var harness = await CreateAsync();
         await harness.StartAsync();
@@ -409,7 +471,7 @@ public sealed class WorkspaceSessionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ClosingAWindowCancelled_DoesntEndTheSession()
+    public async Task ClosingAWindowCanceled_DoesntEndTheSession()
     {
         var harness = await CreateAsync();
         await harness.StartAsync();

@@ -12,7 +12,7 @@ The full product specification is [concept.md](concept.md).
 
 ## Status
 
-Early development. The app edits and previews one Markdown note at a time, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Notes can be created, opened, and saved, with recent files, Auto Save, recovery copies after a crash, and a Project Settings page for the note's folder. Notes open in tabs, split groups, and several windows, which reopen at the next launch. The project explorer and the other File items come in later tasks. Progress is tracked in [tasks.md](tasks.md).
+Early development. The app edits and previews one Markdown note at a time, with the editor's keyboard shortcuts, find and replace, zoom, a toolbar with File, Edit, Insert, and View menus, and a right-click menu in the editor. Edit and Insert work, including sort (with shallow, deep, and custom sorts for lists), clear formatting, and inserting tables, footnotes, and quotes. Notes can be created, opened, and saved, with recent files, Auto Save, recovery copies after a crash, and a Project Settings page for the note's project. Notes open in tabs, split groups, and several windows, which reopen at the next launch. A window can open a folder as its project, browsed in the project explorer, which can create, rename, move, copy, and delete files, with undo. Typing a link suggests notes and headings, and broken links are underlined. The other File items come in later tasks. Progress is tracked in [tasks.md](tasks.md).
 
 ## Tech Stack
 
@@ -77,6 +77,8 @@ Any setting can be overridden with an environment variable that has the `BUGADIL
 
 The `Saving` section holds the built-in defaults for the saving settings (Auto Save, its delay and maximum interval, saving on focus loss, recovery copies, and line endings), which a user's `settings.yaml` and a project's `project.bdproj` override. It also sets how many recent files are kept (`RecentItemLimit`) and the ranges the settings page accepts for the two times (`ShortestDelayMilliseconds` and so on).
 
+The `Editor` section also sets the project explorer's starting width (`ExplorerWidthPixels`, 256), the narrowest it can be dragged (`MinimumExplorerWidthPixels`, 120), and the widest, as a fraction of the window (`MaximumExplorerWidthFraction`, 0.6). It sets how long after typing stops a note's links are checked for broken ones (`BrokenLinkCheckDelayMilliseconds`, 1000).
+
 The `Session` section sets whether the open windows reopen at launch by default (`ReopenFiles`, `true`; a user's `settings.yaml` overrides it with `startup.reopenFiles`), how long after a change the session is recorded (`SaveDelayMilliseconds`, 1000), and how often it's recorded while the app runs, to keep cursor and scroll positions (`CaptureIntervalSeconds`, 30).
 
 The `Spelling` section sets how long after typing stops the note is checked again (`CheckDelayMilliseconds`, 500) and how many suggestions the right-click menu shows for a misspelled word (`SuggestionLimit`, 6).
@@ -130,31 +132,41 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 ├── src/
 │   ├── Bugadillo.Core/             Application logic. Plain .NET with no UI or MAUI references.
 │   │   ├── Configuration/          Loading environment files and binding settings
-│   │   ├── Dialogs/                The dialog service and the dialogs editing and file commands ask
+│   │   ├── Dialogs/                The dialog service and the dialogs editing, file, and explorer commands ask
 │   │   ├── Display/                Document zoom and which parts of the window are shown
 │   │   ├── Documents/              Open notes: NoteDocument (a note's text, file, Auto Save, recovery copies,
 │   │   │                           outside changes, and settings), SharedText (the central copy every editor syncs
 │   │   │                           with), ChangeSetJson, and OpenNotes (one shared note per file, for every window)
 │   │   ├── Files/                  File helpers: line endings, text files, titles, recent files, recovery copies
-│   │   │                           (RecoveryStore, and RecoveryList for the recovery tab),
-│   │   │                           dropped-file links, and following links (NoteLinks, LinkFollower, LocalImages)
+│   │   │                           (RecoveryStore, and RecoveryList for the recovery tab), watching files and
+│   │   │                           folders, dropped-file links, following links (NoteLinks, LinkFollower,
+│   │   │                           LocalImages), rewriting links after files move (LinkRewriter), suggesting links
+│   │   │                           (LinkSuggestions), finding broken links (BrokenLinks), a folder's notes (NoteFiles),
+│   │   │                           and a note's current text (NoteTexts)
 │   │   ├── Hosting/                Interfaces for services the host app provides (clipboard, exiting, the window and
-│   │   │                           where it is, opening windows, file dialogs, file watching, dropped files, and
-│   │   │                           opening links with Windows), and WindowConnection, which ties a web view's services
-│   │   │                           to its window
+│   │   │                           where it is, opening windows, file dialogs, file watching, dropped files, opening
+│   │   │                           links with Windows, the Recycle Bin, and files on the clipboard), and
+│   │   │                           WindowConnection, which ties a web view's services to its window
 │   │   ├── Keyboard/               The shortcut registry and application commands
 │   │   ├── Logging/                File logging and unhandled-exception logging
 │   │   ├── Markdown/               Preview rendering (sanitized HTML), the page-break extension, and the text
 │   │   │                           operations: footnotes, comments, sort, clear formatting, quotes, and tables
 │   │   ├── Menus/                  Menu and toolbar definitions, keyboard navigation, and command availability
+│   │   ├── Projects/               Open projects: the explorer's tree (ExplorerTree) and what it hides
+│   │   │                           (ExplorerVisibility), the project open in each window (OpenProjects), project paths
+│   │   │                           and IDs (ProjectPaths), project.bdproj's name and start (ProjectFile), what kind of
+│   │   │                           item each row is, for its icon (ExplorerItemKinds), and the file operations
+│   │   │                           (ExplorerOperations), with their names (ExplorerNames) and undo (ProjectHistory)
 │   │   ├── Search/                 Find and replace rules, such as preserving case
-│   │   ├── Sessions/               Session restore: the saved windows and tabs (SavedSession), session.json
-│   │   │                           (SessionFile), recording it (SessionRecorder), and reopening it (SessionRestore)
+│   │   ├── Sessions/               Session restore: the saved windows and tabs (SavedSession), session.json and each
+│   │   │                           project's state.json (SessionFile.cs), recording them (SessionRecorder), and
+│   │   │                           reopening the session (SessionRestore)
 │   │   ├── Tabs/                   A window's tab groups and tabs (Workspace, GroupLayout, TabGroup, Tab): opening,
 │   │   │                           closing, switching, pinning, duplicating, splitting, moving, and the window-wide
-│   │   │                           file commands, and recording and reopening a window for the session
-│   │   │                           (WorkspaceSession.cs); OpenWindows (every window's Workspace) and MovedTab (a tab
-│   │   │                           on its way to a new window)
+│   │   │                           file commands, recording and reopening a window for the session
+│   │   │                           (WorkspaceSession.cs), and the window's project (WorkspaceProject.cs); OpenWindows
+│   │   │                           (every window's Workspace), MovedTab (a tab on its way to a new window), and
+│   │   │                           TitleDetails (what tells apart tabs with the same title)
 │   │   ├── Spelling/               Spellcheck: which words are checked (SpellingScanner), the checker (SpellChecker),
 │   │   │                           added-word lists, a note's own setting in its front matter, and the bundled
 │   │   │                           Hunspell dictionaries with their licenses (Dictionaries/)
@@ -170,10 +182,13 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   │   │                       replace.js (replace with preserve case), lineSelection.js (selecting lines from the
 │   │   │   │                       left margin), dragMove.js (moving dragged text), contextMenu.js (right-click
 │   │   │   │                       menu), sync.js (keeping editors on one note in step), fileDrop.js (dropped files),
-│   │   │                       linkFollow.js (Ctrl + click on links), spellcheck.js (misspelling underlines)
+│   │   │                       linkFollow.js (Ctrl + click on links), linkSuggest.js (link suggestions),
+│   │   │                       spellcheck.js and brokenLinks.js (underlines, drawn by checkedRanges.js)
 │   │   │   ├── test/               Vitest tests for the editor's JavaScript and the scripts in wwwroot
 │   │   │   └── vitest.config.js    Test settings: jsdom, coverage thresholds
 │   │   ├── Shell.razor             Root component: the window layout, command routing, and application shortcuts
+│   │   ├── ExplorerPanel.razor     The project explorer: Open Project/Folder, the tree, the name search, its edge, its
+│   │   │                           menus and file commands, and ExplorerNameBox.razor (the inline name box)
 │   │   ├── AppMenuBar.razor        The menu bar, with MenuList.razor (one open menu) and MenuLabel.razor (access keys)
 │   │   ├── ContextMenu.razor       A right-click menu, drawn with MenuList.razor
 │   │   ├── ToolbarButtons.razor    The toolbar's center buttons, with TablePicker.razor (table size grid)
@@ -182,25 +197,26 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 │   │   ├── TabStrip.razor          One group's tab strip and the tab menu
 │   │   ├── DocumentPane.razor      One tab's content: a note with its edit/preview modes and zoom, the new-tab page
 │   │   │                           (NewTabPage.razor), the recovery tab (RecoveryPage.razor), or the Project Settings page
-│   │   ├── StartPage.razor         The centered layout the new-tab page and the recovery tab share
+│   │   ├── StartPage.razor         The centered layout the new-tab page and the recovery tab share; StartPageSection.razor
+│   │   │                           is a titled part of it that collapses with a chevron when the page is narrow
 │   │   ├── FileList.razor          A list of files with a ✕ on each (recent files, recovery copies)
 │   │   ├── ProjectSettingsPage.razor The settings page for the note's project file
 │   │   ├── MarkdownEditor.razor    Hosts the CodeMirror editor and the C# methods its JavaScript calls
 │   │   ├── Icon.razor              An icon from wwwroot/icons, drawn in the text color
 │   │   └── wwwroot/                Static assets served to the web view: the generated editor.js; shortcuts.js,
 │   │                               menus.js, focus.js (dialog focus), layout.js, preview.js (links in the preview, and
-│   │                               its scroll position), and tabs.js (tab strips, dragging tabs and dividers, focus
-│   │                               moving between panes), which aren't bundled; and icons/ (Lucide icons and their
-│   │                               license)
+│   │                               its scroll position), tabs.js (tab strips, dragging tabs and dividers, focus
+│   │                               moving between panes), and explorer.js (the explorer's edge, keys, and dragging), which
+│   │                               aren't bundled; and icons/ (Lucide icons and their license)
 │   └── Bugadillo.App/              MAUI host. The only project allowed to use MAUI APIs.
 │       ├── Environment/            Environment settings files
 │       ├── Hosting/                The host services, built on MAUI's cross-platform APIs (clipboard, exiting,
 │       │                           AppWindows (creating windows, and reopening the session's), each window's host and
 │       │                           dropped files, file watching), plus the Windows shell launcher and the server for
 │       │                           local images
-│       ├── Platforms/Windows/      Windows entry point, WebView2 settings, the open and save dialogs, and
+│       ├── Platforms/Windows/      Windows entry point, WebView2 settings, the open, save, and folder dialogs,
 │       │                           NativeWindows (window placement, virtual desktops, the end of the Windows session,
-│       │                           and restart registration)
+│       │                           and restart registration), the Recycle Bin, and files on the clipboard
 │       ├── Resources/              App icon and splash screen
 │       └── wwwroot/                Host page (index.html) and global CSS, including the color variables
 ├── tests/
@@ -225,7 +241,7 @@ Tests live in `src/Bugadillo.UI/Editor/test/`, one file per source module. `test
 - **Commands**: add the name to `Commands` in `Bugadillo.Core/Keyboard/Shortcuts.cs`. An editor command also needs a function with the same name in `editorCommands` in `Editor/src/commands.js`; a window command is handled in `ApplicationCommands`. If it should be disabled in some states, add that to `CommandAvailability`.
 - **Keyboard shortcuts**: add the command's keys to `Shortcuts.All`, with a scope (`Editor` or `Application`). A test checks that no key is bound twice. See [docs/design.md](docs/design.md#keyboard-shortcuts).
 - **Menu items and toolbar buttons**: add them to `MenuBar.Menus`, `ContextMenus`, or `Toolbar.Buttons` in `Bugadillo.Core/Menus/`. Mark the access key with `&` before its letter, and write `&&` for a literal `&`; tests check that every item has one and that none repeats within a menu, apart from the shared keys the engineer approved in the File menu (listed in the test). An item without a command is shown disabled as a placeholder. Shortcut labels come from the shortcut registry automatically. Toolbar icons are SVG files in `Bugadillo.UI/wwwroot/icons/`; to add one, copy it from the same [Lucide](https://lucide.dev/) release (see `icons/LICENSE.txt`) or draw it in the same style (24 × 24, 2-pixel strokes).
-- **Dialogs**: describe the dialog as a `DialogRequest` (in `Bugadillo.Core/Dialogs/`, next to `EditingDialogs` and `FileDialogs`) and `await DialogService.ShowAsync(...)`. The window's `DialogHost` shows it; a null answer means it was cancelled. In Core tests, `DialogAnswers` (in `tests/Bugadillo.Core.Tests/Fakes/`) answers dialogs as they open.
+- **Dialogs**: describe the dialog as a `DialogRequest` (in `Bugadillo.Core/Dialogs/`, next to `EditingDialogs` and `FileDialogs`) and `await DialogService.ShowAsync(...)`. The window's `DialogHost` shows it; a null answer means it was canceled. In Core tests, `DialogAnswers` (in `tests/Bugadillo.Core.Tests/Fakes/`) answers dialogs as they open.
 - **Host services** (file dialogs, clipboard, the window): define the interface in `Bugadillo.Core/Hosting/`, then implement it in `Bugadillo.App/Hosting/` if MAUI's cross-platform APIs cover it, or in `Bugadillo.App/Platforms/<Platform>/` if it needs platform code. Register it in `MauiProgram.cs`. Add a fake to `tests/Bugadillo.Core.Tests/Fakes/FileHandlingFakes.cs` (shared with the UI tests) and register it in `UiTestContext`.
 - **Tunable constants**: create a settings class in `Bugadillo.Core` with a `SectionName` constant and default values. Add its section to `environment.json`, then read it in `MauiProgram.cs` with `SettingsReader.Read<T>`.
 
@@ -274,7 +290,7 @@ When a label is reused, only the reference or definition that was actually remov
 
 Code, link and image targets and titles, reference labels and definitions, `<…>` autolinks, HTML tags, and footnote labels are never checked.
 
-Words added from the right-click menu go to `dictionary.txt` in the user application data folder (Add to Dictionary) or `.bdproj/dictionary.txt` in the note's folder (Add to Project Dictionary). Both are plain UTF-8 files with one word per line; edit them by hand to remove a word, and the change is picked up without restarting. Ignore All lasts until Bugadillo closes.
+Words added from the right-click menu go to `dictionary.txt` in the user application data folder (Add to Dictionary) or `.bdproj/dictionary.txt` in the note's project, the open project it's in (Add to Project Dictionary). Both are plain UTF-8 files with one word per line; edit them by hand to remove a word, and the change is picked up without restarting. Ignore All lasts until Bugadillo closes.
 
 ### `clearFormatting.tableCellSeparator`
 
@@ -307,6 +323,10 @@ bookmarks.yaml
 ```
 
 The file formats are described in [docs/file-structure.md](docs/file-structure.md).
+
+## Updating Links After a Move
+
+When a note or folder is renamed or moved in the project explorer, the app asks "Update Links to "notes.md"?" every time, before it knows whether any link would change. Finding the links means reading every note in the project, which can take a while in a large project or on a slow machine, so the question lets the user decide whether to do that now. Answering Update looks through the notes and changes only the links that point to what moved; if none do, nothing changes. Don't Update skips the search. "Do not ask again" remembers either answer for the project. The rules for what's updated are in [docs/design.md](docs/design.md#project-explorer).
 
 ## Version Control
 
